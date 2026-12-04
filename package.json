@@ -1,0 +1,35 @@
+{
+  "name": "anirate",
+  "productName": "AniRate",
+  "version": "1.0.0",
+  "description": "Note tes animés, range-les dans tes listes (en cours, terminés, à voir, abandonnés) et découvre tes stats.",
+  "main": "main.js",
+  "author": "Ednid Factory",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder",
+    "test": "node test/run.js"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.ednidfactory.anirate",
+    "productName": "AniRate",
+    "directories": { "buildResources": "build", "output": "dist" },
+    "files": ["main.js", "preload.js", "src/**", "renderer/**", "assets/icon.png"],
+    "win": { "target": ["nsis", "portable"], "icon": "build/icon.ico" },
+    "portable": { "artifactName": "AniRate-Portable.exe" },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "shortcutName": "AniRate"
+    },
+    "mac": { "target": "dmg", "icon": "build/icon.png" },
+    "linux": { "target": "AppImage", "icon": "build/icon.png" }
+  }
+}

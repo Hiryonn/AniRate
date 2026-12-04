@@ -1,0 +1,864 @@
+'use strict';
+/* global EdnidUI, EdnidWhatsNew */
+const AL = window.AniRateList; // src/list.js
+// window.api : exposé par preload.js (déjà une variable globale, ne pas la redéclarer)
+
+/* ====================================== État ====================================== */
+const S = {
+  version: '',
+  entries: new Map(), // id -> entrée
+  settings: {},
+  activity: [],
+  aniwatch: { found: false },
+  cloud: { status: 'off' },
+  account: null,
+  view: 'home',
+  params: {},
+  history: [],
+  homeData: null,
+  genres: null,
+  listFilter: { tab: 'ALL', q: '', sort: 'updated', mode: 'table' },
+  browse: { q: '', genre: '', year: '', season: '', format: '', status: '', sort: '' },
+};
+
+/* ===================================== Outils ===================================== */
+const $ = (sel, el = document) => el.querySelector(sel);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const cssUrl = u => (u ? `background-image:url('${String(u).replace(/['"()\\\s]/g, encodeURIComponent)}')` : '');
+const view = () => $('#view');
+
+const FORMAT = { TV: 'Série TV', TV_SHORT: 'Format court', MOVIE: 'Film', SPECIAL: 'Spécial', OVA: 'OVA', ONA: 'ONA', MUSIC: 'Clip' };
+const MSTATUS = { FINISHED: 'Terminé', RELEASING: 'En diffusion', NOT_YET_RELEASED: 'Pas encore sorti', CANCELLED: 'Annulé', HIATUS: 'En pause' };
+const SEASON = { WINTER: 'Hiver', SPRING: 'Printemps', SUMMER: 'Été', FALL: 'Automne' };
+const SOURCE = {
+  ORIGINAL: 'Original', MANGA: 'Manga', LIGHT_NOVEL: 'Light novel', VISUAL_NOVEL: 'Visual novel', VIDEO_GAME: 'Jeu vidéo',
+  OTHER: 'Autre', NOVEL: 'Roman', DOUJINSHI: 'Doujinshi', ANIME: 'Anime', WEB_NOVEL: 'Web novel', LIVE_ACTION: 'Live action',
+  GAME: 'Jeu', COMIC: 'Comics', MULTIMEDIA_PROJECT: 'Projet multimédia', PICTURE_BOOK: 'Livre illustré',
+};
+const RELATION = {
+  ADAPTATION: 'Adaptation', PREQUEL: 'Préquelle', SEQUEL: 'Suite', PARENT: 'Histoire principale', SIDE_STORY: 'Histoire parallèle',
+  CHARACTER: 'Personnages communs', SUMMARY: 'Résumé', ALTERNATIVE: 'Version alternative', SPIN_OFF: 'Spin-off', OTHER: 'Autre',
+  SOURCE: 'Œuvre originale', COMPILATION: 'Compilation', CONTAINS: 'Contient',
+};
+const ROLE = { MAIN: 'Principal', SUPPORTING: 'Secondaire', BACKGROUND: 'Figurant' };
+const GENRE = {
+  Action: 'Action', Adventure: 'Aventure', Comedy: 'Comédie', Drama: 'Drame', Ecchi: 'Ecchi', Fantasy: 'Fantasy', Horror: 'Horreur',
+  'Mahou Shoujo': 'Magical girl', Mecha: 'Mecha', Music: 'Musique', Mystery: 'Mystère', Psychological: 'Psychologique',
+  Romance: 'Romance', 'Sci-Fi': 'Science-fiction', 'Slice of Life': 'Tranche de vie', Sports: 'Sport', Supernatural: 'Surnaturel', Thriller: 'Thriller',
+};
+const GENRE_COLORS = ['#58c95a', '#2fa8f5', '#8b5cf6', '#f06a9b', '#e9586a', '#f5a04a', '#36c5d0', '#c9a227', '#7b8cff', '#ff7a59'];
+const STATUS_COLOR = { CURRENT: '#4ea4ff', REPEATING: '#36c5d0', COMPLETED: '#3ccf91', PAUSED: '#f5b041', DROPPED: '#f2545b', PLANNING: '#a2a2b8' };
+const genreFr = g => GENRE[g] || g;
+const fmtNum = n => Number(n || 0).toLocaleString('fr-FR');
+const fmtDate = d => {
+  if (!d || !d.year) return '';
+  if (!d.month) return String(d.year);
+  return new Date(d.year, d.month - 1, d.day || 1).toLocaleDateString('fr-FR', d.day ? { day: 'numeric', month: 'long', year: 'numeric' } : { month: 'long', year: 'numeric' });
+};
+const ago = t => {
+  const s = Math.round((Date.now() - t) / 1000);
+  if (s < 60) return "à l'instant";
+  if (s < 3600) return `il y a ${Math.round(s / 60)} min`;
+  if (s < 86400) return `il y a ${Math.round(s / 3600)} h`;
+  if (s < 7 * 86400) return `il y a ${Math.round(s / 86400)} j`;
+  return new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+};
+const hours = min => (min >= 600 ? `${fmtNum(Math.round(min / 60))} h` : `${Math.round((min / 60) * 10) / 10} h`.replace('.', ','));
+
+function titleOf(m) {
+  if (!m) return '';
+  const t = m.title && typeof m.title === 'object' ? m.title : m;
+  const lang = S.settings.titleLang;
+  if (lang === 'english') return t.english || t.romaji || t.userPreferred || t.title || '';
+  if (lang === 'native') return t.native || t.romaji || t.userPreferred || t.title || '';
+  return t.romaji || t.userPreferred || t.title || t.english || '';
+}
+const coverOf = m => (m && (m.coverImage ? m.coverImage.extraLarge || m.coverImage.large : m.cover)) || '';
+const score = s => AL.formatScore(s, S.settings.scoreSystem);
+const scoreUnit = () => (S.settings.scoreSystem === '100' ? '/100' : S.settings.scoreSystem === '5' ? '' : '/10');
+
+const ICON = {
+  plus: '<svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',
+  heart: '<svg class="i" viewBox="0 0 24 24"><path fill="currentColor" d="M12 20.5s-7.5-4.6-9.3-9.2C1.5 8 3.6 4.5 7.2 4.5c2 0 3.6 1.1 4.8 2.7 1.2-1.6 2.8-2.7 4.8-2.7 3.6 0 5.7 3.5 4.5 6.8-1.8 4.6-9.3 9.2-9.3 9.2z"/></svg>',
+  star: '<svg class="i" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2.8l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 16.8l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>',
+  edit: '<svg class="i" viewBox="0 0 24 24"><path fill="currentColor" d="M4 17.2V20h2.8l8.3-8.3-2.8-2.8zM19.7 7.1a1 1 0 0 0 0-1.4l-1.4-1.4a1 1 0 0 0-1.4 0l-1.6 1.6 2.8 2.8z"/></svg>',
+  play: '<svg class="i" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5.5v13l10.5-6.5z"/></svg>',
+  trophy: '<svg class="i" viewBox="0 0 24 24"><path fill="currentColor" d="M7 3h10v2h3v3a4 4 0 0 1-4 4 5 5 0 0 1-3 2.8V17h3v3H8v-3h3v-2.2A5 5 0 0 1 8 12a4 4 0 0 1-4-4V5h3zm0 4H6v1a2 2 0 0 0 1 1.7zm10 0v2.7A2 2 0 0 0 18 8V7z"/></svg>',
+  grid: '<svg class="i" viewBox="0 0 24 24"><path fill="currentColor" d="M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z"/></svg>',
+  rows: '<svg class="i" viewBox="0 0 24 24"><path fill="currentColor" d="M4 5h16v3H4zm0 5.5h16v3H4zM4 16h16v3H4z"/></svg>',
+};
+
+function toast(msg, ms = 2600) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.add('hidden'), ms);
+}
+const loading = () => '<div class="loading"><div class="spin"></div></div>';
+const errorBox = (e, retry) => `<div class="error-box"><b>Impossible de charger les fiches.</b><br><span class="muted">${esc(e)}</span>${retry ? `<div style="margin-top:10px"><button class="btn small" data-retry>Réessayer</button></div>` : ''}</div>`;
+
+/* ===================================== Navigation ===================================== */
+function go(v, params = {}, push = true) {
+  if (push && (S.view !== v || JSON.stringify(S.params) !== JSON.stringify(params))) S.history.push({ v: S.view, p: S.params });
+  if (S.history.length > 50) S.history.shift();
+  S.view = v;
+  S.params = params;
+  document.querySelectorAll('.nav-link').forEach(b => b.classList.toggle('active', b.dataset.go === v));
+  view().scrollTop = 0;
+  closeMenu();
+  render();
+}
+function back() {
+  const h = S.history.pop();
+  if (h) go(h.v, h.p, false);
+}
+function render() {
+  const v = S.view;
+  if (v === 'home') return renderHome();
+  if (v === 'search') return renderBrowse();
+  if (v === 'anime') return renderAnime(S.params.id);
+  if (v === 'list') return renderList();
+  if (v === 'profile') return renderProfile();
+  if (v === 'settings') return renderSettings();
+}
+function rerenderIfLocal() {
+  // vues qui affichent la liste : on redessine après une modification
+  if (['list', 'profile', 'home'].includes(S.view)) render();
+}
+
+/* ===================================== Cartes ===================================== */
+function card(m) {
+  const e = S.entries.get(m.id);
+  const sc = m.averageScore ? `<span class="card-badge">${ICON.star.replace('class="i"', 'class="i" style="width:12px;height:12px;color:var(--accent)"')}${m.averageScore}%</span>` : '';
+  const meta = [FORMAT[m.format] || '', m.seasonYear || (m.startDate && m.startDate.year) || ''].filter(Boolean).join(' · ');
+  const pct = e && m.episodes ? Math.min(100, (e.progress / m.episodes) * 100) : 0;
+  return `<div class="card" data-anime="${m.id}">
+    <div class="card-img" style="${cssUrl(coverOf(m))}">${sc}
+      ${e ? `<span class="card-status st-${e.status}" title="${esc(AL.STATUS_LABEL[e.status])}"></span>` : ''}
+      ${e && pct ? `<div class="card-progress"><div style="width:${pct}%"></div></div>` : ''}
+      <button class="card-add" data-quick="${m.id}" title="${e ? 'Changer le statut' : 'Ajouter à ma liste'}">${e ? ICON.edit : ICON.plus}</button>
+    </div>
+    <div class="card-title">${esc(titleOf(m))}</div>
+    <div class="card-meta">${esc(meta)}</div>
+  </div>`;
+}
+// fiches vues récemment : pour ajouter sans recharger
+const mediaCache = new Map();
+const remember = list => { for (const m of list || []) if (m && m.id) mediaCache.set(m.id, m); return list; };
+
+/* ===================================== Menus ===================================== */
+function openMenu(x, y, html, onPick) {
+  const m = $('#menu');
+  m.innerHTML = html;
+  m.classList.remove('hidden');
+  const r = m.getBoundingClientRect();
+  m.style.left = Math.min(x, innerWidth - r.width - 8) + 'px';
+  m.style.top = Math.min(y, innerHeight - r.height - 8) + 'px';
+  m.onclick = ev => {
+    const b = ev.target.closest('[data-pick]');
+    if (!b) return;
+    closeMenu();
+    onPick(b.dataset.pick);
+  };
+}
+function closeMenu() { $('#menu').classList.add('hidden'); }
+
+function statusMenu(id, x, y) {
+  const e = S.entries.get(id);
+  const html = AL.STATUSES.map(s => `<button data-pick="${s}"><span class="dot st-${s}"></span>${esc(AL.STATUS_LABEL[s])}${e && e.status === s ? ' ✓' : ''}</button>`).join('')
+    + `<hr><button data-pick="edit">${ICON.edit} Tout modifier…</button>${e ? `<button data-pick="remove" style="color:var(--bad)">Retirer de ma liste</button>` : ''}`;
+  openMenu(x, y, html, async pick => {
+    if (pick === 'edit') return openEditor(id);
+    if (pick === 'remove') return removeEntry(id);
+    await saveEntry(id, { status: pick });
+  });
+}
+
+/* ================================== Modifications ================================== */
+async function saveEntry(id, patch, quiet) {
+  const media = S.entries.has(id) ? (mediaCache.get(id) || null) : mediaCache.get(id);
+  if (!S.entries.has(id) && !media) { toast('Fiche introuvable, ouvre-la puis réessaie.'); return null; }
+  const r = await api.saveEntry(id, patch, media);
+  if (!r) return null;
+  const before = S.entries.get(id);
+  S.entries.set(id, r.entry);
+  if (r.activity) { if (S.activity[0] && S.activity[0].id === id && r.activity.from && S.activity[0].from) S.activity.shift(); S.activity.unshift(r.activity); }
+  if (!quiet) {
+    if (!before) toast(`Ajouté à ta liste : ${AL.STATUS_LABEL[r.entry.status]}`);
+    else if (before.status !== r.entry.status) toast(`${AL.STATUS_LABEL[r.entry.status]}`);
+    if (r.entry.status === 'COMPLETED' && before && before.status !== 'COMPLETED') toast(`Terminé ! Pense à le noter ${'★'}`);
+  }
+  refreshAfterChange(id);
+  return r.entry;
+}
+async function removeEntry(id) {
+  const e = S.entries.get(id);
+  if (!e) return;
+  if (!confirm(`Retirer « ${titleOf(e.media)} » de ta liste ? Sa note et ta progression seront effacées.`)) return;
+  await api.removeEntry(id);
+  S.entries.delete(id);
+  toast('Retiré de ta liste');
+  refreshAfterChange(id);
+}
+function refreshAfterChange(id) {
+  if (S.view === 'anime' && S.params.id === id) renderMine();
+  else if (S.view === 'search') document.querySelectorAll(`.card[data-anime="${id}"]`).forEach(el => { const m = mediaCache.get(id); if (m) el.outerHTML = card(m); });
+  else rerenderIfLocal();
+}
+const plusOne = id => {
+  const e = S.entries.get(id);
+  if (!e) return;
+  const total = e.media && e.media.episodes;
+  if (total && e.progress >= total) return toast('Tous les épisodes sont déjà vus');
+  return saveEntry(id, { progress: (e.progress || 0) + 1 }, true);
+};
+
+/* ----------------------------------- Éditeur ----------------------------------- */
+function scoreInput(value, name = 'score') {
+  const sys = S.settings.scoreSystem;
+  if (sys === '100') return `<input class="input" type="number" min="0" max="100" step="1" name="${name}" value="${value || ''}" placeholder="—">`;
+  const steps = AL.scoreSteps(sys);
+  return `<select class="select" name="${name}"><option value="0">Pas de note</option>${steps.slice().reverse().map(s => `<option value="${s}" ${s === value ? 'selected' : ''}>${esc(AL.formatScore(s, sys))}${sys === '10' ? ' / 10' : ''}</option>`).join('')}</select>`;
+}
+function openEditor(id) {
+  const e = S.entries.get(id);
+  const m = e ? e.media : (mediaCache.get(id) ? { ...AL_slim(mediaCache.get(id)) } : null);
+  if (!m) return;
+  const total = m.episodes;
+  const lists = S.settings.customLists || [];
+  const root = $('#modalRoot');
+  root.innerHTML = `<div class="modal-back"><form class="modal" autocomplete="off">
+    <div class="modal-head" style="${cssUrl(m.banner)}"><div class="poster" style="${cssUrl(m.cover)}"></div><div><h2>${esc(titleOf(m))}</h2><div class="muted">${esc([FORMAT[m.format], total ? `${total} épisodes` : ''].filter(Boolean).join(' · '))}</div></div></div>
+    <div class="modal-body">
+      <div class="field"><label>Statut</label><select class="select" name="status">${AL.STATUSES.map(s => `<option value="${s}" ${(e ? e.status : 'PLANNING') === s ? 'selected' : ''}>${esc(AL.STATUS_LABEL[s])}</option>`).join('')}</select></div>
+      <div class="field"><label>Note</label>${scoreInput(e ? e.score : 0)}</div>
+      <div class="field"><label>Épisodes vus${total ? ` (sur ${total})` : ''}</label><input class="input" type="number" min="0" ${total ? `max="${total}"` : ''} name="progress" value="${e ? e.progress : 0}"></div>
+      <div class="field"><label>Commencé le</label><input class="input" type="date" name="startedAt" value="${esc((e && e.startedAt) || '')}"></div>
+      <div class="field"><label>Terminé le</label><input class="input" type="date" name="completedAt" value="${esc((e && e.completedAt) || '')}"></div>
+      <div class="field"><label>Revu (fois)</label><input class="input" type="number" min="0" name="repeat" value="${e ? e.repeat || 0 : 0}"></div>
+      <div class="field wide"><span class="lbl">Listes</span><div>
+        <label class="check"><input type="checkbox" name="favourite" ${e && e.favourite ? 'checked' : ''}> ❤ Favori</label>
+        ${lists.map(l => `<label class="check"><input type="checkbox" name="list" value="${esc(l)}" ${e && (e.lists || []).includes(l) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}
+        <a data-newlist class="small">+ Nouvelle liste</a>
+      </div></div>
+      <div class="field wide"><label>Notes perso (restent sur ton PC)</label><textarea class="input" name="notes" maxlength="2000" placeholder="Ce que tu en as pensé…">${esc((e && e.notes) || '')}</textarea></div>
+    </div>
+    <div class="modal-foot">${e ? '<button type="button" class="btn ghost danger" data-del>Retirer</button>' : ''}<span class="grow"></span><button type="button" class="btn ghost" data-close>Annuler</button><button class="btn primary">Enregistrer</button></div>
+  </form></div>`;
+  const form = $('form', root);
+  const close = () => { root.innerHTML = ''; };
+  $('.modal-back', root).addEventListener('mousedown', ev => { if (ev.target.classList.contains('modal-back')) close(); });
+  $('[data-close]', root).onclick = close;
+  if (e) $('[data-del]', root).onclick = async () => { close(); await removeEntry(id); };
+  $('[data-newlist]', root).onclick = async () => {
+    const name = prompt('Nom de la nouvelle liste (ex. « Coups de cœur 2026 ») :');
+    if (!name || !name.trim()) return;
+    S.settings = await api.setSettings({ customLists: [...lists, name.trim()] });
+    const keep = new FormData(form);
+    openEditor(id);
+    // on garde ce qui avait déjà été saisi
+    const f2 = $('#modalRoot form');
+    for (const [k, v] of keep.entries()) if (k !== 'list' && k !== 'favourite' && f2.elements[k]) f2.elements[k].value = v;
+    const box = [...f2.querySelectorAll('input[name="list"]')].find(x => x.value === name.trim());
+    if (box) box.checked = true;
+  };
+  form.onsubmit = async ev => {
+    ev.preventDefault();
+    const f = new FormData(form);
+    const patch = {
+      status: f.get('status'),
+      score: +f.get('score') || 0,
+      progress: +f.get('progress') || 0,
+      startedAt: f.get('startedAt') || null,
+      completedAt: f.get('completedAt') || null,
+      repeat: +f.get('repeat') || 0,
+      favourite: !!f.get('favourite'),
+      lists: f.getAll('list'),
+      notes: f.get('notes') || '',
+    };
+    close();
+    await saveEntry(id, patch);
+  };
+}
+// version légère d'une fiche AniList côté page (comme src/anilist.js slim)
+function AL_slim(m) {
+  const t = m.title || {};
+  return {
+    title: t.userPreferred || t.romaji || '', romaji: t.romaji || '', english: t.english || '', native: t.native || '',
+    cover: coverOf(m), banner: m.bannerImage || '', format: m.format || '', episodes: m.episodes || null, genres: m.genres || [],
+  };
+}
+
+/* ===================================== Découvrir ===================================== */
+async function renderHome() {
+  const cur = [...S.entries.values()].filter(e => e.status === 'CURRENT' || e.status === 'REPEATING').sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 6);
+  const contHtml = cur.length ? `<div class="section-title">Je regarde<a class="more" data-go="list" data-tab="CURRENT">Tout voir</a></div><div class="continue">${cur.map(contCard).join('')}</div>` : '';
+  view().innerHTML = `<div class="page">${contHtml}<div id="homeRows">${loading()}</div></div>`;
+  try {
+    if (!S.homeData || Date.now() - S.homeData.at > 10 * 60 * 1000) {
+      const r = await api.home();
+      if (!r.ok) throw new Error(r.error);
+      S.homeData = { ...r.data, at: Date.now() };
+    }
+    const d = S.homeData;
+    remember(d.trending); remember(d.season_); remember(d.popular); remember(d.top);
+    if (S.view !== 'home') return;
+    const row = (title, items, filters) => `<div class="section-title">${esc(title)}<a class="more" data-browse='${esc(JSON.stringify(filters))}'>Voir plus</a></div><div class="row-scroll">${items.map(card).join('')}</div>`;
+    $('#homeRows').innerHTML = [
+      row('Tendances du moment', d.trending, { sort: 'trending' }),
+      row(`Cette saison · ${SEASON[d.season]} ${d.year}`, d.season_, { season: d.season, year: d.year, sort: 'popular' }),
+      row('Les plus populaires', d.popular, { sort: 'popular' }),
+      row('Les mieux notés', d.top, { sort: 'score' }),
+    ].join('') + `<p class="dim small" style="margin-top:30px">Fiches, affiches et notes moyennes : AniList (API publique). Tes notes et ta liste restent à toi.</p>`;
+  } catch (e) {
+    const box = $('#homeRows');
+    if (box) { box.innerHTML = errorBox(e.message, true); $('[data-retry]', box).onclick = () => { S.homeData = null; renderHome(); }; }
+  }
+}
+function contCard(e) {
+  const m = e.media || {};
+  const total = m.episodes;
+  const pct = total ? Math.min(100, (e.progress / total) * 100) : 0;
+  return `<div class="cont"><div class="cont-img" data-anime="${e.id}" style="${cssUrl(m.cover)}"></div>
+    <div class="cont-body"><div class="cont-title" data-anime="${e.id}">${esc(titleOf(m))}</div>
+      <div class="cont-bar"><div style="width:${pct}%"></div></div>
+      <div class="muted small">Épisode ${e.progress}${total ? ` / ${total}` : ''}${e.score ? ` · ${esc(score(e.score))}${scoreUnit()}` : ''}</div></div>
+    <button class="plus" data-plus="${e.id}" title="J'ai vu l'épisode suivant">+1</button></div>`;
+}
+
+/* ===================================== Parcourir ===================================== */
+const YEARS = (() => { const y = new Date().getFullYear() + 1; return Array.from({ length: y - 1939 }, (_, i) => y - i); })();
+async function renderBrowse() {
+  const f = S.browse;
+  if (!S.genres) { const r = await api.genres(); S.genres = r.ok ? r.data : Object.keys(GENRE); }
+  const opt = (v, label, cur) => `<option value="${esc(v)}" ${String(cur) === String(v) ? 'selected' : ''}>${esc(label)}</option>`;
+  view().innerHTML = `<div class="page">
+    <h1 class="page-title">Parcourir</h1><p class="page-sub">Cherche un animé, ou fouille par genre, année et saison.</p>
+    <form class="filters" id="filters">
+      <div class="field" style="flex:1;min-width:220px"><label>Recherche</label><input class="input" name="q" value="${esc(f.q)}" placeholder="Titre (romaji, anglais ou japonais)"></div>
+      <div class="field"><label>Genre</label><select class="select" name="genre">${opt('', 'Tous', f.genre)}${S.genres.map(g => opt(g, genreFr(g), f.genre)).join('')}</select></div>
+      <div class="field"><label>Année</label><select class="select" name="year">${opt('', 'Toutes', f.year)}${YEARS.map(y => opt(y, y, f.year)).join('')}</select></div>
+      <div class="field"><label>Saison</label><select class="select" name="season">${opt('', 'Toutes', f.season)}${Object.entries(SEASON).map(([k, v]) => opt(k, v, f.season)).join('')}</select></div>
+      <div class="field"><label>Format</label><select class="select" name="format">${opt('', 'Tous', f.format)}${Object.entries(FORMAT).map(([k, v]) => opt(k, v, f.format)).join('')}</select></div>
+      <div class="field"><label>Diffusion</label><select class="select" name="status">${opt('', 'Toutes', f.status)}${Object.entries(MSTATUS).filter(([k]) => k !== 'HIATUS').map(([k, v]) => opt(k, v, f.status)).join('')}</select></div>
+      <div class="field"><label>Trier par</label><select class="select" name="sort">${opt('', 'Pertinence', f.sort)}${opt('popular', 'Popularité', f.sort)}${opt('score', 'Note moyenne', f.sort)}${opt('trending', 'Tendance', f.sort)}${opt('recent', 'Plus récents', f.sort)}${opt('title', 'Titre', f.sort)}</select></div>
+    </form>
+    <div id="results">${loading()}</div>
+  </div>`;
+  const form = $('#filters');
+  let t = null;
+  const apply = () => { const d = new FormData(form); for (const k of Object.keys(S.browse)) S.browse[k] = d.get(k) || ''; $('#searchInput').value = S.browse.q; loadResults(1); };
+  form.addEventListener('change', apply);
+  form.addEventListener('input', ev => { if (ev.target.name === 'q') { clearTimeout(t); t = setTimeout(apply, 450); } });
+  form.addEventListener('submit', ev => { ev.preventDefault(); apply(); });
+  loadResults(1);
+}
+let browseToken = 0;
+async function loadResults(page) {
+  const tok = ++browseToken;
+  const box = $('#results');
+  if (!box) return;
+  if (page === 1) box.innerHTML = loading();
+  const r = await api.browse({ ...S.browse }, page);
+  if (tok !== browseToken || !$('#results')) return;
+  if (!r.ok) { box.innerHTML = errorBox(r.error, true); $('[data-retry]', box).onclick = () => loadResults(page); return; }
+  remember(r.data.items);
+  if (page === 1 && !r.data.items.length) { box.innerHTML = '<div class="empty"><h2>Aucun résultat</h2>Essaie un autre titre ou enlève un filtre.</div>'; return; }
+  let grid = $('.grid', box);
+  if (page === 1) { box.innerHTML = '<div class="grid"></div><div id="moreBox" style="text-align:center;margin-top:26px"></div>'; grid = $('.grid', box); }
+  grid.insertAdjacentHTML('beforeend', r.data.items.map(card).join(''));
+  $('#moreBox').innerHTML = r.data.hasNext ? '<button class="btn" id="moreBtn">Plus de résultats</button>' : '';
+  if (r.data.hasNext) $('#moreBtn').onclick = ev => { ev.target.disabled = true; loadResults(page + 1); };
+}
+
+/* ===================================== Fiche ===================================== */
+let currentMedia = null;
+async function renderAnime(id) {
+  view().innerHTML = loading();
+  const r = await api.details(id);
+  if (S.view !== 'anime' || S.params.id !== id) return;
+  if (!r.ok) { view().innerHTML = `<div class="page">${errorBox(r.error, true)}</div>`; $('[data-retry]').onclick = () => renderAnime(id); return; }
+  const m = r.data;
+  currentMedia = m;
+  mediaCache.set(m.id, m);
+  const e = S.entries.get(m.id);
+  if (e) { e.media = { ...e.media, ...AL_slim(m), format: m.format, episodes: m.episodes, genres: m.genres }; }
+  if (window.ednid) {
+    window.ednid.presence({ details: 'Regarde une fiche', state: titleOf(m) }).catch(() => {});
+    window.ednid.resume({ title: titleOf(m), subtitle: e ? `${AL.STATUS_LABEL[e.status]} · AniRate` : 'Fiche AniRate', resume: `anime:${m.id}` }).catch(() => {});
+  }
+  const alt = [m.title.english, m.title.native].filter(x => x && x !== titleOf(m));
+  const studios = ((m.allStudios && m.allStudios.edges) || []).filter(s => s.isMain).map(s => s.node.name);
+  const tab = S.params.tab || 'overview';
+  view().innerHTML = `
+    ${m.bannerImage ? `<div class="banner" style="${cssUrl(m.bannerImage)}"></div>` : ''}
+    <div class="head ${m.bannerImage ? '' : 'no-banner'}">
+      <div><div class="poster" style="${cssUrl(coverOf(m))}"></div><div class="head-actions" id="headActions"></div></div>
+      <div class="head-info">
+        <h1 class="anime-title">${esc(titleOf(m))}</h1>
+        ${alt.length ? `<div class="alt-title">${alt.map(esc).join(' · ')}</div>` : ''}
+        <div class="chips">
+          ${m.averageScore ? `<span class="chip" style="color:var(--accent)">${ICON.star.replace('class="i"', 'class="i" style="width:13px;height:13px;display:inline;vertical-align:-2px"')} ${m.averageScore}%</span>` : ''}
+          ${m.format ? `<span class="chip">${esc(FORMAT[m.format] || m.format)}</span>` : ''}
+          ${m.season && m.seasonYear ? `<span class="chip click" data-browse='${esc(JSON.stringify({ season: m.season, year: m.seasonYear }))}'>${esc(SEASON[m.season])} ${m.seasonYear}</span>` : ''}
+          ${(m.genres || []).map(g => `<span class="chip click" data-browse='${esc(JSON.stringify({ genre: g, sort: 'popular' }))}'>${esc(genreFr(g))}</span>`).join('')}
+        </div>
+        <div class="synopsis clamp" id="synopsis">${esc(m.description || 'Pas de résumé pour cet animé.')}</div>
+        ${(m.description || '').length > 420 ? '<a class="small" id="moreSyn">Lire la suite</a>' : ''}
+        <div id="mine"></div>
+      </div>
+    </div>
+    <div style="padding:0 var(--pad);max-width:1500px;margin:0 auto"><div class="tabs">
+      ${[['overview', 'Aperçu'], ['characters', 'Personnages'], ['staff', 'Équipe'], ['stats', 'Stats']].map(([k, l]) => `<button class="tab ${tab === k ? 'active' : ''}" data-tab="${k}">${l}</button>`).join('')}
+    </div></div>
+    <div class="detail-body">
+      <aside class="infos">${infoList(m, studios)}</aside>
+      <div id="tabBody">${tabBody(m, tab)}</div>
+    </div>`;
+  renderMine();
+  const more = $('#moreSyn');
+  if (more) more.onclick = () => { $('#synopsis').classList.toggle('clamp'); more.textContent = $('#synopsis').classList.contains('clamp') ? 'Lire la suite' : 'Réduire'; };
+  view().querySelectorAll('.tab').forEach(b => b.onclick = () => {
+    S.params = { ...S.params, tab: b.dataset.tab };
+    view().querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === b));
+    $('#tabBody').innerHTML = tabBody(m, b.dataset.tab);
+    if (b.dataset.tab === 'overview') loadFriends(m.id);
+  });
+  if (tab === 'overview') loadFriends(m.id);
+}
+
+function renderMine() {
+  const m = currentMedia;
+  if (!m || !$('#mine')) return;
+  const e = S.entries.get(m.id);
+  const total = m.episodes;
+  $('#headActions').innerHTML = `<button class="btn primary" data-quick="${m.id}">${e ? `<span class="dot st-${e.status}" style="width:9px;height:9px;border-radius:50%;background:#fff"></span>${esc(AL.STATUS_LABEL[e.status])}` : `${ICON.plus} Ajouter`}</button>
+    <button class="btn square heart ${e && e.favourite ? 'on' : ''}" data-fav="${m.id}" title="${e && e.favourite ? 'Retirer des favoris' : 'Ajouter aux favoris'}">${ICON.heart}</button>`;
+  if (!e) {
+    $('#mine').innerHTML = `<div class="mine"><span class="muted">Pas encore dans ta liste.</span>
+      <button class="btn small" data-set-status="PLANNING">À voir</button><button class="btn small" data-set-status="CURRENT">Je regarde</button><button class="btn small" data-set-status="COMPLETED">Déjà vu</button></div>`;
+    return;
+  }
+  const sys = S.settings.scoreSystem;
+  const stars = sys === '5'
+    ? `<div class="score-pick">${[1, 2, 3, 4, 5].map(i => `<span class="star ${e.score >= i * 20 ? 'on' : ''}" data-score="${i * 20}">${ICON.star}</span>`).join('')}</div>`
+    : `<div class="score-pick">${scoreInput(e.score, 'quickScore')}</div>`;
+  $('#mine').innerHTML = `<div class="mine">
+    <div><div class="small muted">Statut</div><b class="c-${e.status}">${esc(AL.STATUS_LABEL[e.status])}</b></div><span class="sep"></span>
+    <div><div class="small muted">Ma note</div>${stars}</div><span class="sep"></span>
+    <div><div class="small muted">Épisodes vus</div><div class="stepper"><button class="btn small square" data-step="-1">−</button><b>${e.progress}${total ? ` / ${total}` : ''}</b><button class="btn small square" data-step="1">+</button></div></div>
+    <span style="flex:1"></span><button class="btn small" data-edit="${m.id}">${ICON.edit} Modifier</button>
+  </div>${e.notes ? `<div class="muted small" style="margin-top:8px;white-space:pre-line">📝 ${esc(e.notes)}</div>` : ''}`;
+  const sel = $('#mine select[name="quickScore"]');
+  const num = $('#mine input[name="quickScore"]');
+  if (sel) sel.onchange = () => saveEntry(m.id, { score: +sel.value }, true);
+  if (num) num.onchange = () => saveEntry(m.id, { score: +num.value || 0 }, true);
+}
+
+function infoList(m, studios) {
+  const rows = [
+    ['Format', FORMAT[m.format] || m.format],
+    ['Épisodes', m.episodes],
+    ['Durée', m.duration ? `${m.duration} min${m.episodes > 1 ? ' par épisode' : ''}` : ''],
+    ['Diffusion', MSTATUS[m.status] || m.status],
+    ['Prochain épisode', m.nextAiringEpisode ? `Ép. ${m.nextAiringEpisode.episode}, ${new Date(m.nextAiringEpisode.airingAt * 1000).toLocaleString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}` : ''],
+    ['Début', fmtDate(m.startDate)],
+    ['Fin', fmtDate(m.endDate)],
+    ['Saison', m.season ? `${SEASON[m.season]} ${m.seasonYear || ''}` : ''],
+    ['Note moyenne', m.averageScore ? `${m.averageScore} %` : ''],
+    ['Popularité', m.popularity ? fmtNum(m.popularity) + ' listes' : ''],
+    ['Favoris', m.favourites ? fmtNum(m.favourites) : ''],
+    ['Studios', studios.join(', ')],
+    ['Source', SOURCE[m.source] || m.source],
+    ['Romaji', m.title.romaji],
+    ['Anglais', m.title.english],
+    ['Japonais', m.title.native],
+    ['Autres titres', (m.synonyms || []).slice(0, 6).join('\n')],
+  ];
+  return rows.filter(r => r[1]).map(([k, v]) => `<div class="info"><div class="k">${esc(k)}</div><div class="v" style="white-space:pre-line">${esc(v)}</div></div>`).join('');
+}
+
+function tabBody(m, tab) {
+  if (tab === 'characters') return charsHtml(m, 99) || '<div class="empty">Pas de personnages connus.</div>';
+  if (tab === 'staff') return staffHtml(m, 99) || '<div class="empty">Pas d\'équipe connue.</div>';
+  if (tab === 'stats') return statsTab(m);
+  // Aperçu
+  const rel = ((m.relations && m.relations.edges) || []).filter(x => x.node && x.node.type === 'ANIME' || x.relationType === 'ADAPTATION' || x.relationType === 'SOURCE');
+  const order = ['PREQUEL', 'SEQUEL', 'PARENT', 'SIDE_STORY', 'SPIN_OFF', 'ALTERNATIVE', 'SOURCE', 'ADAPTATION'];
+  rel.sort((a, b) => (order.indexOf(a.relationType) + 99) % 99 - (order.indexOf(b.relationType) + 99) % 99);
+  const recs = ((m.recommendations && m.recommendations.nodes) || []).map(n => n.mediaRecommendation).filter(Boolean);
+  remember(recs);
+  const tags = (m.tags || []).filter(t => !t.isMediaSpoiler).slice(0, 12);
+  const ranks = (m.rankings || []).filter(r => r.allTime || r.year).slice(0, 4);
+  const links = (m.externalLinks || []).filter(l => /^https:/.test(l.url));
+  const trailer = m.trailer && m.trailer.site === 'youtube' && m.trailer.id;
+  return `
+    ${ranks.length ? `<div class="rankings" style="margin-bottom:6px">${ranks.map(r => `<span class="rank">${ICON.trophy}#${r.rank} ${r.type === 'RATED' ? 'mieux noté' : 'plus populaire'}${r.allTime ? ' de tous les temps' : ` ${r.season ? SEASON[r.season].toLowerCase() + ' ' : ''}${r.year}`}</span>`).join('')}</div>` : ''}
+    <div id="friendsBox"></div>
+    ${rel.length ? `<div class="section-title">Liées</div><div class="mini-grid">${rel.map(x => {
+      const n = x.node;
+      const isAnime = n.type === 'ANIME';
+      return `<div class="mini ${isAnime ? 'click' : ''}" ${isAnime ? `data-anime="${n.id}"` : ''}><div class="mini-img" style="${cssUrl(n.coverImage && n.coverImage.large)}"></div><div class="mini-body"><div class="mini-kicker">${esc(RELATION[x.relationType] || x.relationType)}</div><div class="mini-title">${esc(titleOf(n))}</div><div class="mini-sub">${esc([isAnime ? FORMAT[n.format] || n.format : 'Manga / roman', MSTATUS[n.status]].filter(Boolean).join(' · '))}</div></div></div>`;
+    }).join('')}</div>` : ''}
+    ${charsHtml(m, 6) ? `<div class="section-title">Personnages<a class="more" data-tabgo="characters">Tout voir</a></div>${charsHtml(m, 6)}` : ''}
+    ${staffHtml(m, 4) ? `<div class="section-title">Équipe<a class="more" data-tabgo="staff">Tout voir</a></div>${staffHtml(m, 4)}` : ''}
+    ${trailer ? `<div class="section-title">Bande-annonce</div><div class="trailer" data-url="https://www.youtube.com/watch?v=${esc(trailer)}" style="${cssUrl(`https://i.ytimg.com/vi/${trailer}/hqdefault.jpg`)}"><span>${ICON.play}</span></div>` : ''}
+    ${tags.length ? `<div class="section-title">Thèmes</div><div class="tags-list">${tags.map(t => `<div class="tag-row"><span>${esc(t.name)}</span><b>${t.rank}%</b></div>`).join('')}</div>` : ''}
+    ${recs.length ? `<div class="section-title">Si tu as aimé, essaie aussi</div><div class="row-scroll">${recs.map(card).join('')}</div>` : ''}
+    ${links.length ? `<div class="section-title">Liens</div><div class="links">${links.map(l => `<button class="btn small" data-url="${esc(l.url)}">${esc(l.site)}</button>`).join('')}</div>` : ''}`;
+}
+function charsHtml(m, n) {
+  const edges = ((m.characters && m.characters.edges) || []).slice(0, n);
+  if (!edges.length) return '';
+  return `<div class="mini-grid" style="grid-template-columns:repeat(auto-fill,minmax(380px,1fr))">${edges.map(c => {
+    const va = (c.voiceActors || [])[0];
+    return `<div class="char"><div><div class="mini-img" style="${cssUrl(c.node.image && c.node.image.large)}"></div><div class="mini-body"><div class="mini-title">${esc(c.node.name.userPreferred || c.node.name.full)}</div><div class="mini-sub">${esc(ROLE[c.role] || c.role)}</div></div></div>
+      ${va ? `<div><div class="mini-img" style="${cssUrl(va.image && va.image.large)}"></div><div class="mini-body"><div class="mini-title">${esc(va.name.userPreferred || va.name.full)}</div><div class="mini-sub">Voix japonaise</div></div></div>` : '<div></div>'}</div>`;
+  }).join('')}</div>`;
+}
+function staffHtml(m, n) {
+  const edges = ((m.staff && m.staff.edges) || []).slice(0, n);
+  if (!edges.length) return '';
+  return `<div class="mini-grid">${edges.map(s => `<div class="mini"><div class="mini-img" style="${cssUrl(s.node.image && s.node.image.large)}"></div><div class="mini-body"><div class="mini-title">${esc(s.node.name.full)}</div><div class="mini-sub">${esc(s.role)}</div></div></div>`).join('')}</div>`;
+}
+function statsTab(m) {
+  const st = (m.stats && m.stats.statusDistribution) || [];
+  const sc = ((m.stats && m.stats.scoreDistribution) || []).slice().sort((a, b) => a.score - b.score);
+  const map = { CURRENT: 'CURRENT', PLANNING: 'PLANNING', COMPLETED: 'COMPLETED', DROPPED: 'DROPPED', PAUSED: 'PAUSED', REPEATING: 'REPEATING' };
+  const total = st.reduce((n, x) => n + x.amount, 0) || 1;
+  const maxS = Math.max(1, ...sc.map(x => x.amount));
+  return `
+    <div class="section-title">Dans les listes des fans d'animés</div>
+    <div class="panel"><div class="dist">${st.map(x => `<div style="width:${(x.amount / total) * 100}%;background:${STATUS_COLOR[map[x.status]] || '#888'}" title="${esc(AL.STATUS_LABEL[map[x.status]] || x.status)}"></div>`).join('')}</div>
+      <div class="legend">${st.map(x => `<span><i style="background:${STATUS_COLOR[map[x.status]] || '#888'}"></i>${esc(AL.STATUS_LABEL[map[x.status]] || x.status)} <b>${fmtNum(x.amount)}</b></span>`).join('')}</div></div>
+    ${sc.length ? `<div class="section-title">Répartition des notes</div><div class="panel"><div class="bars">${sc.map(x => `<div class="bar"><div class="bar-val">${x.amount >= 1000 ? Math.round(x.amount / 100) / 10 + 'k' : x.amount}</div><div class="bar-fill" style="height:${(x.amount / maxS) * 100}%;background:hsl(${(x.score / 100) * 130} 70% 55%)"></div><div class="bar-lbl">${x.score}</div></div>`).join('')}</div></div>` : ''}
+    <p class="dim small">Chiffres de la communauté AniList.</p>`;
+}
+async function loadFriends(id) {
+  const box = $('#friendsBox');
+  if (!box || !S.settings.cloudSync) return;
+  const r = await api.friends(id);
+  if (!r || !r.ok || !r.rows.length || !$('#friendsBox')) return;
+  $('#friendsBox').innerHTML = `<div class="section-title">Tes amis</div><div class="friends">${r.rows.map(f => `<div class="friend">
+    <div class="av" style="${f.avatar ? cssUrl(f.avatar) : `background:hsl(${[...f.userId].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 0)} 45% 42%)`}">${f.avatar ? '' : esc(f.name[0].toUpperCase())}</div>
+    <div style="flex:1;min-width:0"><b>${esc(f.name)}</b>${f.favourite ? ' <span style="color:var(--accent)">❤</span>' : ''}<div class="small c-${f.status}">${esc(AL.STATUS_LABEL[f.status] || '')}${f.progress && f.status !== 'COMPLETED' ? ` · ép. ${f.progress}` : ''}</div></div>
+    ${f.score ? `<b style="color:var(--accent)">${esc(score(f.score))}</b>` : ''}</div>`).join('')}</div>`;
+}
+
+/* ===================================== Ma liste ===================================== */
+function renderList() {
+  const F = S.listFilter;
+  if (S.params.tab) { F.tab = S.params.tab; S.params = {}; }
+  const all = [...S.entries.values()];
+  const count = t => (t === 'ALL' ? all.length : t === 'FAV' ? all.filter(e => e.favourite).length : t.startsWith('L:') ? all.filter(e => (e.lists || []).includes(t.slice(2))).length : all.filter(e => e.status === t).length);
+  const side = [['ALL', 'Tout'], ...AL.STATUSES.map(s => [s, AL.STATUS_LABEL[s]]), ['FAV', '❤ Favoris']];
+  const lists = S.settings.customLists || [];
+  view().innerHTML = `<div class="page"><h1 class="page-title">Ma liste</h1><p class="page-sub">${all.length ? `${all.length} animé${all.length > 1 ? 's' : ''}` : 'Ajoute des animés depuis Découvrir ou Parcourir.'}</p>
+    <div class="list-layout">
+      <div class="side">${side.map(([k, l]) => `<button class="side-btn ${F.tab === k ? 'active' : ''}" data-ltab="${k}"><span>${AL.STATUSES.includes(k) ? `<span class="dot st-${k}" style="display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px"></span>` : ''}${esc(l)}</span><span class="n">${count(k)}</span></button>`).join('')}
+        <div class="side-sep"></div><div class="side-head">Mes listes</div>
+        ${lists.map(l => `<button class="side-btn ${F.tab === 'L:' + l ? 'active' : ''}" data-ltab="L:${esc(l)}"><span>${esc(l)}</span><span class="n">${count('L:' + l)}</span></button>`).join('')}
+        <button class="side-btn" data-newlist><span>+ Nouvelle liste</span></button>
+      </div>
+      <div>
+        <div class="list-tools">
+          <input class="input" id="lq" placeholder="Filtrer ma liste…" value="${esc(F.q)}">
+          <select class="select" id="lsort">${[['updated', 'Dernière modification'], ['title', 'Titre'], ['score', 'Ma note'], ['progress', 'Progression'], ['year', 'Année'], ['average', 'Note moyenne']].map(([k, l]) => `<option value="${k}" ${F.sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          <div class="seg"><button class="${F.mode === 'table' ? 'on' : ''}" data-mode="table" title="Tableau">${ICON.rows}</button><button class="${F.mode === 'grid' ? 'on' : ''}" data-mode="grid" title="Affiches">${ICON.grid}</button></div>
+          ${F.tab.startsWith('L:') ? '<button class="btn small ghost danger" data-dellist>Supprimer cette liste</button>' : ''}
+        </div>
+        <div id="listBody"></div>
+      </div>
+    </div></div>`;
+  $('#lq').oninput = ev => { F.q = ev.target.value; drawListBody(); };
+  $('#lsort').onchange = ev => { F.sort = ev.target.value; drawListBody(); };
+  view().querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { F.mode = b.dataset.mode; renderList(); });
+  view().querySelectorAll('[data-ltab]').forEach(b => b.onclick = () => { F.tab = b.dataset.ltab; renderList(); });
+  $('[data-newlist]').onclick = async () => {
+    const name = prompt('Nom de la nouvelle liste :');
+    if (!name || !name.trim()) return;
+    S.settings = await api.setSettings({ customLists: [...lists, name.trim()] });
+    F.tab = 'L:' + name.trim();
+    renderList();
+    toast('Liste créée : ajoute des animés avec « Modifier »');
+  };
+  const del = $('[data-dellist]');
+  if (del) del.onclick = async () => {
+    const name = F.tab.slice(2);
+    if (!confirm(`Supprimer la liste « ${name} » ? Les animés restent dans ta liste principale.`)) return;
+    S.settings = await api.setSettings({ customLists: lists.filter(l => l !== name) });
+    for (const e of all) if ((e.lists || []).includes(name)) await saveEntry(e.id, { lists: e.lists.filter(l => l !== name) }, true);
+    F.tab = 'ALL';
+    renderList();
+  };
+  drawListBody();
+}
+function drawListBody() {
+  const F = S.listFilter;
+  const q = F.q.trim().toLowerCase();
+  let rows = [...S.entries.values()].filter(e => {
+    if (F.tab === 'FAV' && !e.favourite) return false;
+    if (F.tab.startsWith('L:') && !(e.lists || []).includes(F.tab.slice(2))) return false;
+    if (AL.STATUSES.includes(F.tab) && e.status !== F.tab) return false;
+    if (q) { const m = e.media || {}; return [m.title, m.romaji, m.english, m.native, e.notes].some(x => x && String(x).toLowerCase().includes(q)); }
+    return true;
+  });
+  const by = {
+    updated: (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0),
+    title: (a, b) => titleOf(a.media).localeCompare(titleOf(b.media), 'fr'),
+    score: (a, b) => (b.score || 0) - (a.score || 0) || titleOf(a.media).localeCompare(titleOf(b.media), 'fr'),
+    progress: (a, b) => (b.progress || 0) - (a.progress || 0),
+    year: (a, b) => ((b.media && b.media.year) || 0) - ((a.media && a.media.year) || 0),
+    average: (a, b) => ((b.media && b.media.averageScore) || 0) - ((a.media && a.media.averageScore) || 0),
+  };
+  rows.sort(by[F.sort] || by.updated);
+  const box = $('#listBody');
+  if (!rows.length) { box.innerHTML = `<div class="empty"><h2>Rien ici</h2>${q ? 'Aucun animé ne correspond.' : 'Ajoute des animés depuis <a data-go="home">Découvrir</a> ou <a data-go="search">Parcourir</a>.'}</div>`; return; }
+  if (F.mode === 'grid') {
+    box.innerHTML = `<div class="grid">${rows.map(e => card(asMedia(e))).join('')}</div>`;
+    return;
+  }
+  // « Tout » : regroupé par statut, comme une étagère
+  const groups = F.tab === 'ALL' ? AL.STATUSES.map(s => [s, rows.filter(e => e.status === s)]).filter(g => g[1].length) : [[null, rows]];
+  box.innerHTML = groups.map(([s, list]) => `<div class="lgroup">${s ? `<h3><span class="dot st-${s}" style="width:10px;height:10px;border-radius:50%;display:inline-block"></span>${esc(AL.STATUS_LABEL[s])} <span class="dim small">${list.length}</span></h3>` : ''}
+    <div class="ltable"><div class="lrow lhead"><span></span><span>Titre</span><span>Note</span><span>Progression</span><span>Format</span><span></span></div>
+    ${list.map(lrow).join('')}</div></div>`).join('');
+}
+const asMedia = e => ({ id: e.id, title: { romaji: e.media && e.media.romaji, english: e.media && e.media.english, native: e.media && e.media.native, userPreferred: e.media && e.media.title }, coverImage: { large: e.media && e.media.cover }, format: e.media && e.media.format, seasonYear: e.media && e.media.year, episodes: e.media && e.media.episodes, averageScore: e.media && e.media.averageScore });
+function lrow(e) {
+  const m = e.media || {};
+  const total = m.episodes;
+  return `<div class="lrow">
+    <div class="lrow-img" data-anime="${e.id}" style="${cssUrl(m.cover)}"></div>
+    <div class="lrow-title" data-anime="${e.id}">${esc(titleOf(m))}${e.favourite ? ' <span style="color:var(--accent)">❤</span>' : ''}<div class="sub">${esc([...(m.genres || []).slice(0, 3).map(genreFr), e.lists && e.lists.length ? '· ' + e.lists.join(', ') : ''].join(' '))}</div></div>
+    <div class="score" data-edit="${e.id}" title="Modifier la note">${e.score ? esc(score(e.score)) : '<span class="dim">—</span>'}</div>
+    <div class="prog"><span>${e.progress}${total ? ` / ${total}` : ''}</span>${!total || e.progress < total ? `<button class="plus" data-plus="${e.id}" title="+1 épisode">+</button>` : ''}</div>
+    <div class="dim small">${esc([FORMAT[m.format] || '', m.year || ''].filter(Boolean).join(' · '))}</div>
+    <button class="btn small square ghost edit" data-edit="${e.id}" title="Modifier">${ICON.edit}</button>
+  </div>`;
+}
+
+/* ===================================== Profil ===================================== */
+function renderProfile() {
+  const entries = [...S.entries.values()];
+  const st = AL.stats(entries);
+  const u = S.account && S.account.signedIn && S.account.user;
+  const name = u ? u.displayName || u.username : 'Mon profil';
+  const dm = AL.milestones(st.days);
+  const em = AL.milestones(st.episodes);
+  const sys = S.settings.scoreSystem;
+  const meanTxt = st.meanScore ? (sys === '100' ? String(Math.round(st.meanScore)) : sys === '5' ? (Math.round(st.meanScore / 2) / 10).toString().replace('.', ',') : (Math.round(st.meanScore) / 10).toString().replace('.', ',')) : '—';
+  const top = st.genres.slice(0, 5);
+  const allGenres = st.genres.reduce((n, g) => n + g.count, 0) || 1;
+  const gColor = i => GENRE_COLORS[i % GENRE_COLORS.length];
+  const track = (ms, fmt) => `<div class="ov-track"><div class="ov-ticks">${ms.ticks.map((t, i) => `<span class="ov-tick" style="left:${[0, 50, 100][i] * 0.84 + 8}%">${fmt(t)}</span>`).join('')}</div><div class="ov-bar"><div style="width:${ms.pct * 0.84 + 8}%"></div></div></div>`;
+  const maxScore = Math.max(1, ...Object.values(st.scores));
+  const maxMonth = Math.max(1, ...st.months.map(x => x.count));
+  const years = Object.entries(st.years).sort((a, b) => a[0] - b[0]);
+  const maxYear = Math.max(1, ...years.map(y => y[1]));
+  const formats = Object.entries(st.formats).sort((a, b) => b[1] - a[1]);
+  const maxFmt = Math.max(1, ...formats.map(f => f[1]));
+  const statusTotal = entries.length || 1;
+  const monthName = k => new Date(k + '-01').toLocaleDateString('fr-FR', { month: 'short' }).replace('.', '');
+
+  view().innerHTML = `<div class="page">
+    <div class="profile-head">
+      <div class="profile-av" style="${u && u.avatarUrl ? cssUrl(u.avatarUrl) : ''}">${u && u.avatarUrl ? '' : esc(name[0].toUpperCase())}</div>
+      <div><h1 class="page-title">${esc(name)}</h1><div class="muted">${st.completed} terminé${st.completed > 1 ? 's' : ''} · ${st.planned} à voir · ${hours(st.minutes)} devant des animés</div></div>
+    </div>
+    ${!entries.length ? `<div class="empty"><h2>Ton profil se remplira tout seul</h2>Ajoute et note des animés : tes stats, tes genres préférés et tes favoris apparaîtront ici.${S.aniwatch.found ? '<br><br><button class="btn primary" data-aw-sync>Importer ce que j\'ai vu dans AniWatch</button>' : ''}</div>` : `
+    <div class="overview">
+      <div class="ov"><div class="ov-nums">
+        <div><div class="ov-num">${fmtNum(st.total)}</div><div class="ov-lbl">Animés</div></div>
+        <div><div class="ov-num">${String(st.days).replace('.', ',')}</div><div class="ov-lbl">Jours regardés</div></div>
+        <div><div class="ov-num">${meanTxt}</div><div class="ov-lbl">Note moyenne</div></div>
+      </div>${track(dm, fmtNum)}</div>
+      <div class="ov"><div class="ov-nums">
+        <div><div class="ov-num">${fmtNum(st.episodes)}</div><div class="ov-lbl">Épisodes vus</div></div>
+        <div><div class="ov-num">${fmtNum(Math.round(st.minutes / 60))}</div><div class="ov-lbl">Heures</div></div>
+        <div><div class="ov-num">${fmtNum(st.completed)}</div><div class="ov-lbl">Terminés</div></div>
+      </div>${track(em, fmtNum)}</div>
+    </div>
+
+    ${top.length ? `<div class="section-title">Genres préférés</div>
+    <div class="genre-ov"><div class="genre-chips">${top.map((g, i) => `<div class="genre-chip"><span class="name" style="background:${gColor(i)}">${esc(genreFr(g.name))}</span><div class="cnt"><b style="color:${gColor(i)}">${g.count}</b> animé${g.count > 1 ? 's' : ''}</div></div>`).join('')}</div>
+      <div class="genre-bar">${st.genres.slice(0, 6).map((g, i) => `<div style="flex:${g.count};background:${gColor(i)}" title="${esc(genreFr(g.name))}"></div>`).join('')}${st.genres.length > 6 ? `<div style="flex:${st.genres.slice(6).reduce((n, g) => n + g.count, 0)};background:var(--panel3)" title="Autres"></div>` : ''}</div>
+    </div>` : ''}
+
+    ${st.favourites.length ? `<div class="section-title">Favoris <span class="dim small">${st.favourites.length}</span></div><div class="fav-grid">${st.favourites.map(e => `<div class="fav" data-anime="${e.id}" title="${esc(titleOf(e.media))}" style="${cssUrl(e.media && e.media.cover)}"></div>`).join('')}</div>` : ''}
+
+    <div class="two">
+      <div><div class="section-title">Mes notes</div><div class="panel">${st.scoredCount ? `<div class="bars">${[10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map(k => `<div class="bar"><div class="bar-val">${st.scores[k] || ''}</div><div class="bar-fill" style="height:${((st.scores[k] || 0) / maxScore) * 100}%;background:hsl(${(k / 100) * 130} 70% 55%)"></div><div class="bar-lbl">${sys === '100' ? k : sys === '5' ? (k / 20).toString().replace('.', ',') : k / 10}</div></div>`).join('')}</div>` : '<div class="muted">Pas encore de note.</div>'}</div></div>
+      <div><div class="section-title">Statuts</div><div class="panel"><div class="dist">${AL.STATUSES.map(s => `<div style="width:${(st.byStatus[s] / statusTotal) * 100}%;background:${STATUS_COLOR[s]}"></div>`).join('')}</div>
+        <div class="legend">${AL.STATUSES.filter(s => st.byStatus[s]).map(s => `<span><i style="background:${STATUS_COLOR[s]}"></i>${esc(AL.STATUS_LABEL[s])} <b>${st.byStatus[s]}</b></span>`).join('')}</div>
+        <div class="hbars" style="margin-top:20px">${formats.map(([f, n]) => `<div class="hbar"><span>${esc(FORMAT[f] || f)}</span><div class="track"><div style="width:${(n / maxFmt) * 100}%"></div></div><span class="n">${n}</span></div>`).join('')}</div></div></div>
+    </div>
+
+    <div class="two">
+      <div><div class="section-title">Terminés ces 12 derniers mois</div><div class="panel"><div class="bars">${st.months.map(x => `<div class="bar"><div class="bar-val">${x.count || ''}</div><div class="bar-fill" style="height:${(x.count / maxMonth) * 100}%;background:var(--violet)"></div><div class="bar-lbl">${esc(monthName(x.key))}</div></div>`).join('')}</div></div></div>
+      <div><div class="section-title">Années de sortie</div><div class="panel">${years.length ? `<div class="bars">${years.slice(-14).map(([y, n]) => `<div class="bar"><div class="bar-val">${n}</div><div class="bar-fill" style="height:${(n / maxYear) * 100}%"></div><div class="bar-lbl">${String(y).slice(2)}</div></div>`).join('')}</div>` : '<div class="muted">—</div>'}</div></div>
+    </div>
+
+    ${st.genres.length ? `<div class="section-title">Détail par genre</div><div class="panel" style="padding:6px 10px"><table class="table"><tr><th>Genre</th><th>Animés</th><th>Note moyenne</th><th>Temps</th></tr>
+      ${st.genres.slice(0, 12).map(g => `<tr><td>${esc(genreFr(g.name))}</td><td>${g.count}</td><td>${g.mean ? esc(score(Math.round(g.mean))) : '—'}</td><td class="muted">${hours(g.minutes)}</td></tr>`).join('')}</table></div>` : ''}
+
+    ${st.studios.length ? `<div class="section-title">Studios</div><div class="panel"><div class="hbars">${st.studios.map(s => `<div class="hbar"><span>${esc(s.name)}</span><div class="track"><div style="width:${(s.count / st.studios[0].count) * 100}%;background:var(--accent)"></div></div><span class="n">${s.count}</span></div>`).join('')}</div></div>` : ''}
+
+    <div class="section-title">Activité récente</div>
+    <div class="activity">${S.activity.length ? S.activity.slice(0, 30).map(a => `<div class="act"><div class="act-img" data-anime="${a.id}" style="${cssUrl(a.cover)}"></div><div class="act-text">${esc(a.text)}${/^A noté/.test(a.text) && a.score ? ` : <b style="color:var(--accent)">${esc(score(a.score))}${scoreUnit()}</b>` : ''}</div><div class="act-when">${esc(ago(a.at))}</div></div>`).join('') : '<div class="muted">Rien pour l\'instant.</div>'}</div>
+    `}
+  </div>`;
+  const aw = $('[data-aw-sync]');
+  if (aw) aw.onclick = runAniwatchSync;
+}
+
+/* ===================================== Réglages ===================================== */
+function renderSettings() {
+  const s = S.settings;
+  const seg = (key, opts) => `<div class="seg">${opts.map(([v, l]) => `<button class="${s[key] === v ? 'on' : ''}" data-set="${key}" data-val="${v}">${esc(l)}</button>`).join('')}</div>`;
+  const sw = key => `<button class="switch ${s[key] ? 'on' : ''}" data-toggle="${key}"></button>`;
+  const cloudTxt = {
+    ok: 'Synchronisée avec ton compte Ednid.',
+    'no-account': 'Connecte-toi au launcher Ednid Factory (onglet Amis) et lance AniRate depuis le launcher pour sauvegarder ta liste en ligne.',
+    'missing-table': "Le serveur Ednid n'a pas encore la place pour les listes AniRate (une mise à jour de la base est nécessaire). Ta liste reste sur ce PC en attendant.",
+    network: 'Pas de connexion : ta liste sera envoyée plus tard.',
+    expired: 'Session expirée : relance AniRate depuis le launcher.',
+    error: 'Erreur du serveur : ' + (S.cloud.message || ''),
+    off: 'Désactivée : ta liste reste seulement sur ce PC.',
+  }[S.cloud.status] || '';
+  view().innerHTML = `<div class="page settings">
+    <h1 class="page-title">Réglages</h1><p class="page-sub">AniRate ${esc(S.version)} · Ednid Factory</p>
+    <div class="panel">
+      <div class="set"><div class="set-txt"><b>Titres</b><span>Comment afficher le nom des animés.</span></div>${seg('titleLang', [['romaji', 'Romaji'], ['english', 'Anglais'], ['native', 'Japonais']])}</div>
+      <div class="set"><div class="set-txt"><b>Notation</b><span>Tes notes sont gardées sur 100 : changer d'échelle ne perd rien.</span></div>${seg('scoreSystem', [['10', 'Sur 10'], ['100', 'Sur 100'], ['5', '5 étoiles']])}</div>
+    </div>
+    <div class="section-title">AniWatch</div>
+    <div class="panel">
+      <div class="set"><div class="set-txt"><b>Remplir ma liste avec ce que je regarde dans AniWatch</b><span>${S.aniwatch.found ? "Au démarrage, les épisodes vus dans AniWatch font avancer ta progression (jamais en arrière), et les animés terminés passent en « Terminé ». Les animés abandonnés ou en pause ne sont pas touchés." : "AniWatch n'est pas encore installé sur ce PC (ou n'a rien regardé)."}</span></div>${sw('aniwatchSync')}</div>
+      ${S.aniwatch.found ? `<div class="set"><div class="set-txt"><b>Synchroniser maintenant</b><span id="awRes"></span></div><button class="btn" data-aw-sync>Synchroniser</button></div>` : ''}
+    </div>
+    <div class="section-title">Liste en ligne</div>
+    <div class="panel">
+      <div class="set"><div class="set-txt"><b>Sauvegarder ma liste avec mon compte Ednid</b><span>${esc(cloudTxt)} Tes amis voient tes notes sur la fiche des animés ; tes notes perso (texte) restent sur ton PC.</span></div>${sw('cloudSync')}</div>
+      ${s.cloudSync ? '<div class="set"><div class="set-txt"><b>Synchroniser maintenant</b><span>Récupère ta liste depuis un autre PC.</span></div><button class="btn" data-cloud-sync>Synchroniser</button></div>' : ''}
+    </div>
+    <div class="section-title">Données</div>
+    <div class="panel">
+      <div class="set"><div class="set-txt"><b>Exporter ma liste</b><span>Un fichier .json à garder en sauvegarde ou à importer sur un autre PC.</span></div><button class="btn" data-export>Exporter</button></div>
+      <div class="set"><div class="set-txt"><b>Importer une liste</b><span>Fusionne avec ta liste : pour chaque animé, la version la plus récente gagne.</span></div><button class="btn" data-import>Importer</button></div>
+      <div class="set"><div class="set-txt"><b>Actualiser les fiches</b><span>Met à jour épisodes, genres et affiches de toute ta liste.</span></div><button class="btn" data-refresh>Actualiser</button></div>
+    </div>
+    <p class="dim small" style="margin-top:22px">Fiches, images et chiffres de la communauté : AniList (API publique, usage non commercial). AniRate n'est pas lié à AniList.</p>
+  </div>`;
+  view().querySelectorAll('[data-set]').forEach(b => b.onclick = async () => { S.settings = await api.setSettings({ [b.dataset.set]: b.dataset.val }); renderSettings(); });
+  view().querySelectorAll('[data-toggle]').forEach(b => b.onclick = async () => { const k = b.dataset.toggle; S.settings = await api.setSettings({ [k]: !S.settings[k] }); renderSettings(); });
+  const aw = $('[data-aw-sync]');
+  if (aw) aw.onclick = runAniwatchSync;
+  const cs = $('[data-cloud-sync]');
+  if (cs) cs.onclick = async () => { cs.disabled = true; S.cloud = await api.cloudSync(); toast(S.cloud.status === 'ok' ? 'Liste synchronisée' : 'Synchronisation impossible'); renderSettings(); };
+  $('[data-export]').onclick = async () => { const p = await api.exportData(); if (p) toast('Liste exportée'); };
+  $('[data-import]').onclick = async () => { try { const n = await api.importData(); if (n != null) toast(`${n} animé${n > 1 ? 's' : ''} importé${n > 1 ? 's' : ''}`); } catch (e) { toast(e.message); } };
+  $('[data-refresh]').onclick = async ev => { ev.target.disabled = true; const n = await api.refreshMedia(); toast(`${n} fiche${n > 1 ? 's' : ''} mise${n > 1 ? 's' : ''} à jour`); ev.target.disabled = false; };
+}
+async function runAniwatchSync() {
+  const r = await api.aniwatchSync(true);
+  const n = (r && r.changes && r.changes.length) || 0;
+  const msg = !r || !r.found ? 'AniWatch introuvable sur ce PC' : n ? `${n} animé${n > 1 ? 's' : ''} mis à jour depuis AniWatch` : 'Ta liste est déjà à jour avec AniWatch';
+  toast(msg);
+  const res = $('#awRes');
+  if (res) res.textContent = msg;
+}
+
+/* ===================================== Événements ===================================== */
+document.addEventListener('click', ev => {
+  const t = ev.target;
+  if (!t.closest('#menu')) closeMenu();
+  const q = t.closest('[data-quick]');
+  if (q) { ev.stopPropagation(); const r = q.getBoundingClientRect(); return statusMenu(+q.dataset.quick, r.left, r.bottom + 4); }
+  const plus = t.closest('[data-plus]');
+  if (plus) return plusOne(+plus.dataset.plus);
+  const ed = t.closest('[data-edit]');
+  if (ed) return openEditor(+ed.dataset.edit);
+  const fav = t.closest('[data-fav]');
+  if (fav) {
+    const id = +fav.dataset.fav;
+    const e = S.entries.get(id);
+    return saveEntry(id, e ? { favourite: !e.favourite } : { status: 'PLANNING', favourite: true }, true).then(x => x && toast(x.favourite ? 'Ajouté aux favoris' : 'Retiré des favoris'));
+  }
+  const ss = t.closest('[data-set-status]');
+  if (ss && currentMedia) return saveEntry(currentMedia.id, { status: ss.dataset.setStatus });
+  const stp = t.closest('[data-step]');
+  if (stp && currentMedia) { const e = S.entries.get(currentMedia.id); if (e) return saveEntry(currentMedia.id, { progress: Math.max(0, e.progress + +stp.dataset.step) }, true); }
+  const star = t.closest('[data-score]');
+  if (star && currentMedia) { const e = S.entries.get(currentMedia.id); const v = +star.dataset.score; return saveEntry(currentMedia.id, { score: e && e.score === v ? 0 : v }, true); }
+  const tg = t.closest('[data-tabgo]');
+  if (tg) { const b = document.querySelector(`.tab[data-tab="${tg.dataset.tabgo}"]`); if (b) b.click(); view().scrollTo({ top: 300, behavior: 'smooth' }); return; }
+  const url = t.closest('[data-url]');
+  if (url) return api.openExternal(url.dataset.url);
+  const br = t.closest('[data-browse]');
+  if (br) { S.browse = { q: '', genre: '', year: '', season: '', format: '', status: '', sort: '', ...JSON.parse(br.dataset.browse) }; $('#searchInput').value = ''; return go('search'); }
+  const a = t.closest('[data-anime]');
+  if (a) return go('anime', { id: +a.dataset.anime });
+  const g = t.closest('[data-go]');
+  if (g) return go(g.dataset.go, g.dataset.tab ? { tab: g.dataset.tab } : {});
+});
+document.addEventListener('contextmenu', ev => {
+  const a = ev.target.closest('[data-anime]');
+  if (!a) return;
+  ev.preventDefault();
+  statusMenu(+a.dataset.anime, ev.clientX, ev.clientY);
+});
+document.addEventListener('keydown', ev => {
+  if (ev.key === 'Escape') { if ($('#modalRoot').innerHTML) $('#modalRoot').innerHTML = ''; else if (!$('#menu').classList.contains('hidden')) closeMenu(); else back(); }
+  if ((ev.key === 'f' && ev.ctrlKey) || (ev.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) { ev.preventDefault(); $('#searchInput').focus(); }
+  if (ev.key === 'BrowserBack' || (ev.altKey && ev.key === 'ArrowLeft')) back();
+});
+document.addEventListener('mouseup', ev => { if (ev.button === 3) back(); });
+let searchT = null;
+$('#searchInput').addEventListener('input', ev => {
+  clearTimeout(searchT);
+  searchT = setTimeout(() => {
+    S.browse = { ...S.browse, q: ev.target.value.trim() };
+    if (S.view !== 'search') go('search');
+    else { const f = $('#filters'); if (f) f.elements.q.value = S.browse.q; loadResults(1); }
+  }, 400);
+});
+$('#searchInput').addEventListener('keydown', ev => { if (ev.key === 'Enter') { clearTimeout(searchT); S.browse = { ...S.browse, q: ev.target.value.trim() }; go('search'); } });
+
+/* ===================================== Démarrage ===================================== */
+function setCloudDot() {
+  const d = $('#cloudDot');
+  const st = S.cloud.status;
+  d.classList.toggle('hidden', !S.settings.cloudSync || st === 'off' || st === 'no-account');
+  d.classList.toggle('warn', st !== 'ok');
+  d.title = st === 'ok' ? 'Liste synchronisée en ligne' : 'Liste en ligne : à voir dans Réglages';
+}
+(async function init() {
+  const st = await api.getState();
+  S.version = st.version;
+  S.settings = st.settings;
+  S.activity = st.activity;
+  S.aniwatch = st.aniwatch;
+  S.cloud = st.cloud;
+  for (const e of st.entries) S.entries.set(e.id, e);
+  api.onListReplaced(list => { S.entries = new Map(list.map(e => [e.id, e])); rerenderIfLocal(); });
+  api.onCloudState(c => { S.cloud = c; setCloudDot(); if (S.view === 'settings') renderSettings(); });
+  api.onAniwatchSynced(n => toast(`AniWatch : ${n} animé${n > 1 ? 's' : ''} mis à jour dans ta liste`, 4000));
+  setCloudDot();
+  if (window.EdnidUI) {
+    EdnidUI.init({
+      accentVars: ['--accent'], softVar: '--accent-soft', softAlpha: 0.16, accountEl: $('#ednidAccount'),
+      onAccount: acc => { const changed = (S.account && S.account.user && S.account.user.id) !== (acc && acc.user && acc.user.id); S.account = acc; if (changed) api.accountChanged(); if (S.view === 'profile') renderProfile(); },
+    });
+  }
+  if (window.EdnidWhatsNew) { try { EdnidWhatsNew.show({ appId: 'anirate', appName: 'AniRate', version: S.version }); } catch { /* hors ligne */ } }
+  // « Reprendre » depuis le launcher : rouvre la dernière fiche
+  const openToken = tok => { const m = /^anime:(\d+)$/.exec(tok || ''); if (m) go('anime', { id: +m[1] }); };
+  if (window.ednid) {
+    window.ednid.on('resume-open', openToken);
+    const tok = await window.ednid.takeResume().catch(() => null);
+    if (tok) return openToken(tok);
+  }
+  go(S.entries.size ? 'home' : 'home', {}, false);
+})();

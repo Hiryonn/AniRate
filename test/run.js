@@ -1,0 +1,155 @@
+// Tests sans Electron ni réseau : node test/run.js
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const L = require('../src/list');
+const aniwatch = require('../src/aniwatch');
+const cloud = require('../src/cloud');
+
+let n = 0;
+const test = (name, fn) => { try { fn(); n++; } catch (e) { console.error('✗ ' + name); throw e; } };
+const NOW = Date.UTC(2026, 11, 4, 12);
+const media = (o = {}) => ({ title: 'Frieren', episodes: 28, duration: 24, genres: ['Adventure', 'Drama', 'Fantasy'], format: 'TV', year: 2023, ...o });
+
+test('nouvelle entrée « À voir »', () => {
+  const e = L.applyUpdate(null, { id: 5, status: 'PLANNING' }, media(), NOW);
+  assert.strictEqual(e.id, 5); assert.strictEqual(e.status, 'PLANNING'); assert.strictEqual(e.progress, 0); assert.strictEqual(e.startedAt, null);
+});
+test('premier épisode -> En cours + date de début', () => {
+  const e = L.applyUpdate(L.applyUpdate(null, { id: 5 }, media(), NOW), { progress: 1 }, null, NOW);
+  assert.strictEqual(e.status, 'CURRENT'); assert.strictEqual(e.startedAt, '2026-12-04');
+});
+test('dernier épisode -> Terminé + date de fin', () => {
+  let e = L.applyUpdate(null, { id: 5, status: 'CURRENT', progress: 27 }, media(), NOW);
+  e = L.applyUpdate(e, { progress: 28 }, null, NOW);
+  assert.strictEqual(e.status, 'COMPLETED'); assert.strictEqual(e.completedAt, '2026-12-04');
+});
+test('progression bornée au nombre d\'épisodes', () => {
+  const e = L.applyUpdate(L.applyUpdate(null, { id: 5, status: 'CURRENT' }, media(), NOW), { status: 'CURRENT', progress: 99 }, null, NOW);
+  assert.strictEqual(e.progress, 28); assert.strictEqual(e.status, 'COMPLETED', "l'éditeur renvoie le même statut : fin automatique");
+  const f = L.applyUpdate(null, { id: 5, status: 'PAUSED', progress: 28 }, media(), NOW);
+  assert.strictEqual(f.status, 'PAUSED', 'statut choisi explicitement : respecté');
+});
+test('Terminé -> progression au maximum', () => {
+  const e = L.applyUpdate(null, { id: 5, status: 'COMPLETED' }, media(), NOW);
+  assert.strictEqual(e.progress, 28);
+});
+test('revoir puis finir -> une revisite de plus', () => {
+  let e = L.applyUpdate(null, { id: 5, status: 'COMPLETED' }, media(), NOW);
+  e = L.applyUpdate(e, { status: 'REPEATING' }, null, NOW);
+  assert.strictEqual(e.progress, 0);
+  e = L.applyUpdate(e, { progress: 28 }, null, NOW);
+  assert.strictEqual(e.status, 'COMPLETED'); assert.strictEqual(e.repeat, 1);
+});
+test('épisodes inconnus (en diffusion) : pas de fin automatique', () => {
+  const e = L.applyUpdate(null, { id: 9, status: 'CURRENT', progress: 500 }, media({ episodes: null }), NOW);
+  assert.strictEqual(e.progress, 500); assert.strictEqual(e.status, 'CURRENT');
+});
+test('note bornée et arrondie', () => {
+  assert.strictEqual(L.applyUpdate(null, { id: 1, score: 140 }, media(), NOW).score, 100);
+  assert.strictEqual(L.applyUpdate(null, { id: 1, score: 72.4 }, media(), NOW).score, 72);
+});
+test('affichage des notes', () => {
+  assert.strictEqual(L.formatScore(75, '10'), '7,5');
+  assert.strictEqual(L.formatScore(80, '10'), '8');
+  assert.strictEqual(L.formatScore(73, '100'), '73');
+  assert.strictEqual(L.formatScore(80, '5'), '★★★★☆');
+  assert.strictEqual(L.formatScore(0, '10'), '');
+});
+test('journal', () => {
+  const a = L.applyUpdate(null, { id: 5, status: 'CURRENT', progress: 2 }, media(), NOW);
+  const b = L.applyUpdate(a, { progress: 5 }, null, NOW);
+  assert.strictEqual(L.describe(a, b), 'A regardé les épisodes 3 à 5 de Frieren');
+  assert.strictEqual(L.describe(null, L.applyUpdate(null, { id: 5 }, media(), NOW)), 'Prévoit de regarder Frieren');
+  assert.strictEqual(L.describe(b, L.applyUpdate(b, { status: 'DROPPED' }, null, NOW)), "A abandonné Frieren à l'épisode 5");
+  assert.strictEqual(L.describe(b, null), 'A retiré Frieren de sa liste');
+});
+test('repères de la barre', () => {
+  const m = L.milestones(379.1);
+  assert.deepStrictEqual(m.ticks, [300, 350, 400]);
+  assert.ok(Math.abs(m.pct - 79.1) < 0.01);
+  assert.deepStrictEqual(L.milestones(9296).ticks, [5000, 7500, 10000]);
+  assert.deepStrictEqual(L.milestones(0).ticks, [0, 1, 2]);
+  assert.deepStrictEqual(L.milestones(3).ticks, [2, 3, 4]);
+});
+test('stats du profil', () => {
+  const list = [
+    L.applyUpdate(null, { id: 1, status: 'COMPLETED', score: 90, favourite: true }, media({ title: 'A', episodes: 12, genres: ['Action', 'Fantasy'] }), NOW),
+    L.applyUpdate(null, { id: 2, status: 'CURRENT', progress: 6, score: 70 }, media({ title: 'B', episodes: 24, genres: ['Action'], duration: 25 }), NOW),
+    L.applyUpdate(null, { id: 3, status: 'PLANNING' }, media({ title: 'C', genres: ['Romance'] }), NOW),
+  ];
+  const s = L.stats(list, NOW);
+  assert.strictEqual(s.total, 2);
+  assert.strictEqual(s.planned, 1);
+  assert.strictEqual(s.episodes, 18);
+  assert.strictEqual(s.minutes, 12 * 24 + 6 * 25);
+  assert.strictEqual(s.meanScore, 80);
+  assert.strictEqual(s.genres[0].name, 'Action');
+  assert.strictEqual(s.genres[0].count, 2);
+  assert.ok(!s.genres.some(g => g.name === 'Romance'), 'les animés « À voir » ne comptent pas dans les genres');
+  assert.strictEqual(s.favourites.length, 1);
+  assert.strictEqual(s.months[11].count, 1);
+  assert.strictEqual(s.scores[90], 1);
+});
+
+// ------------------------------------ AniWatch ------------------------------------
+const library = {
+  animes: [
+    { title: 'Railgun', anilistId: 6213, meta: { episodes: 24, posterUrl: 'https://x/p.jpg' }, seasons: [
+      { num: 1, anilist: { id: 6213, episodes: 3, title: 'Toaru Kagaku no Railgun' }, episodes: [{ id: 'a1', number: 1 }, { id: 'a2', number: 2 }, { id: 'a3', number: 3 }] },
+      { num: 2, anilist: { id: 16049, episodes: 24, title: 'Railgun S' }, episodes: [{ id: 'b1', number: 1 }] },
+      { num: 0, special: true, episodes: [{ id: 'c1', number: 1 }] },
+    ] },
+    { title: 'Sans fiche', anilistId: null, seasons: [{ num: 1, episodes: [{ id: 'd1', number: 1 }] }] },
+  ],
+};
+const progress = { a1: { watched: true, at: 5 }, a2: { watched: true, at: 6 }, a3: { watched: true, at: 7 }, b1: { pos: 30, at: 8 }, c1: { watched: true }, d1: { watched: true } };
+test('AniWatch : lecture des saisons reliées', () => {
+  const items = aniwatch.parse(library, progress);
+  assert.strictEqual(items.length, 1);
+  assert.deepStrictEqual({ id: items[0].anilistId, w: items[0].watched, t: items[0].total }, { id: 6213, w: 3, t: 3 });
+});
+test('AniWatch : seulement vers l\'avant', () => {
+  const items = [{ anilistId: 1, watched: 5, total: 12, title: 'A' }, { anilistId: 2, watched: 12, total: 12, title: 'B' }, { anilistId: 3, watched: 4, total: 12 }, { anilistId: 4, watched: 2, total: 12 }, { anilistId: 5, watched: 9, total: 12 }];
+  const entries = [
+    { id: 3, status: 'DROPPED', progress: 1 },
+    { id: 4, status: 'CURRENT', progress: 6 },
+    { id: 5, status: 'PLANNING', progress: 0 },
+  ];
+  const p = aniwatch.plan(items, entries);
+  assert.deepStrictEqual(p.map(c => [c.id, c.isNew, c.patch]), [
+    [1, true, { status: 'CURRENT', progress: 5 }],
+    [2, true, { status: 'COMPLETED', progress: 12 }],
+    [5, false, { progress: 9 }],
+  ]);
+});
+test('AniWatch : dossier Ednid Anime ou AniWatch', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'anirate-'));
+  assert.strictEqual(aniwatch.read(aniwatch.dataDirs(tmp)).found, false);
+  const dir = path.join(tmp, 'Ednid Anime', 'data');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'library.json'), JSON.stringify(library));
+  fs.writeFileSync(path.join(dir, 'progress.json'), JSON.stringify(progress));
+  const r = aniwatch.read(aniwatch.dataDirs(tmp));
+  assert.strictEqual(r.found, true); assert.strictEqual(r.items.length, 1);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+// ------------------------------------ En ligne ------------------------------------
+test('fusion en ligne : le plus récent gagne', () => {
+  const local = [{ id: 1, status: 'CURRENT', progress: 3, updatedAt: 1000, media: { title: 'A', genres: ['Action'] } }, { id: 2, status: 'PLANNING', updatedAt: 9000 }, { id: 4, status: 'PLANNING', updatedAt: 5 }];
+  const remote = [{ id: 1, status: 'COMPLETED', progress: 12, updatedAt: 50000, media: { title: 'A', cover: 'c' } }, { id: 2, status: 'PLANNING', updatedAt: 100 }, { id: 3, status: 'DROPPED', updatedAt: 7, media: { title: 'C' } }];
+  const r = cloud.merge(local, remote);
+  assert.deepStrictEqual(r.local.map(e => [e.id, e.status]), [[1, 'COMPLETED'], [3, 'DROPPED']]);
+  assert.deepStrictEqual(r.local[0].media.genres, ['Action'], 'les infos locales de la fiche sont gardées');
+  assert.deepStrictEqual(r.upload.map(e => e.id).sort(), [2, 4]);
+});
+test('ligne en ligne sans notes perso', () => {
+  const row = cloud.toRow({ id: 1, status: 'CURRENT', score: 80, progress: 2, notes: 'secret', updatedAt: NOW, media: { title: 'A' } });
+  assert.ok(!('notes' in row));
+  assert.strictEqual(cloud.fromRow({ ...row, media_id: 1 }).score, 80);
+});
+
+console.log(`${n} tests OK`);

@@ -1,0 +1,327 @@
+'use strict';
+const { app, BrowserWindow, ipcMain, dialog, shell, net, nativeImage } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const ednidLink = require('./src/ednid-link'); // compte, thème, présence, « Reprendre » (launcher Ednid Factory)
+const anilist = require('./src/anilist');
+const L = require('./src/list');
+const aniwatch = require('./src/aniwatch');
+const cloud = require('./src/cloud');
+
+let win = null;
+let ednid = null;
+let DATA_DIR;
+
+const store = {
+  list: { entries: {} },
+  settings: {
+    titleLang: 'romaji', // romaji | english | native
+    scoreSystem: '10', // 10 | 100 | 5
+    aniwatchSync: true,
+    cloudSync: true,
+    customLists: [],
+    hideAdult: true,
+  },
+  activity: [],
+};
+const FILES = { list: 'list.json', settings: 'settings.json', activity: 'activity.json' };
+let cloudState = { status: 'off', message: '' }; // off | ok | missing-table | error | no-account
+
+/* --------------------------------- Stockage --------------------------------- */
+function loadAll() {
+  for (const [key, file] of Object.entries(FILES)) {
+    try {
+      const v = JSON.parse(fs.readFileSync(path.join(DATA_DIR, file), 'utf8'));
+      store[key] = Array.isArray(store[key]) ? (Array.isArray(v) ? v : []) : { ...store[key], ...v };
+    } catch { /* premier lancement */ }
+  }
+  if (!store.list.entries || typeof store.list.entries !== 'object') store.list.entries = {};
+}
+const timers = {};
+function writeNow(key) {
+  clearTimeout(timers[key]);
+  delete timers[key];
+  const file = path.join(DATA_DIR, FILES[key]);
+  fs.writeFileSync(file + '.tmp', JSON.stringify(store[key]));
+  fs.renameSync(file + '.tmp', file);
+}
+function save(key) {
+  clearTimeout(timers[key]);
+  timers[key] = setTimeout(() => writeNow(key), 400);
+}
+function flushAll() { for (const key of Object.keys(timers)) writeNow(key); }
+
+const entries = () => Object.values(store.list.entries);
+const send = (ch, ...a) => { if (win && !win.isDestroyed()) win.webContents.send(ch, ...a); };
+
+function log(entry, text, before) {
+  if (!text) return null;
+  const item = { at: Date.now(), id: entry.id, text, score: entry.score || 0, status: entry.status, cover: (entry.media && entry.media.cover) || '' };
+  // épisodes vus à la suite (+1, +1…) : une seule ligne « les épisodes 3 à 5 »
+  const isProgress = /^A regardé l/.test(text);
+  if (isProgress) item.from = ((before && before.progress) || 0) + 1;
+  const prev = store.activity[0];
+  if (isProgress && prev && prev.id === entry.id && prev.from && Date.now() - prev.at < 3 * 3600 * 1000) {
+    item.from = prev.from;
+    const t = (entry.media && entry.media.title) || 'un animé';
+    item.text = item.from >= entry.progress ? `A regardé l'épisode ${entry.progress} de ${t}` : `A regardé les épisodes ${item.from} à ${entry.progress} de ${t}`;
+    store.activity.shift();
+  }
+  store.activity.unshift(item);
+  store.activity.length = Math.min(store.activity.length, 500);
+  save('activity');
+  return item;
+}
+
+/* ------------------------------ Liste en ligne ------------------------------ */
+let account = null;
+async function getAccount() {
+  account = await ednidLink.getAccount().catch(() => null);
+  return account;
+}
+function setCloud(status, message = '') {
+  cloudState = { status, message };
+  send('cloud:state', cloudState);
+}
+let pushQueue = new Map();
+let pushTimer = null;
+function queuePush(e) {
+  if (!store.settings.cloudSync) return;
+  pushQueue.set(e.id, e);
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(flushPush, 2500);
+}
+async function flushPush() {
+  if (!pushQueue.size || !store.settings.cloudSync) return;
+  const batch = [...pushQueue.values()];
+  pushQueue = new Map();
+  let acc = account;
+  if (!cloud.usable(acc)) acc = await getAccount();
+  if (!cloud.usable(acc)) return setCloud('no-account');
+  let r = await cloud.push(acc, batch);
+  if (!r.ok && r.reason === 'expired') { acc = await getAccount(); r = cloud.usable(acc) ? await cloud.push(acc, batch) : r; }
+  if (r.ok) setCloud('ok');
+  else { setCloud(r.reason, r.error || ''); if (r.reason === 'network') for (const e of batch) pushQueue.set(e.id, e); }
+}
+async function cloudSyncNow() {
+  if (!store.settings.cloudSync) return setCloud('off');
+  const acc = await getAccount();
+  if (!cloud.usable(acc)) return setCloud('no-account');
+  const r = await cloud.pull(acc);
+  if (!r.ok) return setCloud(r.reason, r.error || '');
+  const { local, upload } = cloud.merge(entries(), r.rows);
+  for (const e of local) store.list.entries[e.id] = e;
+  if (local.length) { save('list'); send('list:replaced', entries()); }
+  if (upload.length) { const p = await cloud.push(acc, upload); if (!p.ok) return setCloud(p.reason, p.error || ''); }
+  setCloud('ok');
+  await refreshMedia();
+}
+
+/* ------------------------- Fiches gardées avec la liste ------------------------- */
+// Entrées venues d'AniWatch ou d'un autre PC : on complète genres, durée, format… (pour les stats)
+async function refreshMedia(force = false) {
+  const old = Date.now() - 14 * 86400 * 1000;
+  const ids = entries().filter(e => force || !e.media || !e.media.genres || !e.media.format || (e.media.status === 'RELEASING' && (e.mediaAt || 0) < old)).map(e => e.id);
+  if (!ids.length) return 0;
+  let n = 0;
+  try {
+    for (const m of await anilist.cards(ids)) {
+      const e = store.list.entries[m.id];
+      if (!e) continue;
+      e.media = anilist.slim(m);
+      e.mediaAt = Date.now();
+      n++;
+    }
+  } catch { return 0; }
+  if (n) { save('list'); send('list:replaced', entries()); }
+  return n;
+}
+
+/* ---------------------------------- AniWatch ---------------------------------- */
+async function aniwatchSync(apply = true) {
+  const info = aniwatch.read();
+  if (!info.found) return { found: false, changes: [] };
+  const changes = aniwatch.plan(info.items, entries());
+  if (!apply || !changes.length) return { found: true, changes, items: info.items.length };
+  for (const c of changes) {
+    const before = store.list.entries[c.id] || null;
+    const item = info.items.find(i => i.anilistId === c.id);
+    const media = before ? null : { title: c.title, cover: (item && item.cover) || '', episodes: (item && item.total) || null };
+    const after = L.applyUpdate(before, { id: c.id, ...c.patch }, media);
+    store.list.entries[c.id] = after;
+    const text = L.describe(before, after);
+    log(after, text && `${text} (AniWatch)`);
+    queuePush(after);
+  }
+  save('list');
+  send('list:replaced', entries());
+  refreshMedia();
+  return { found: true, changes, items: info.items.length };
+}
+
+/* ------------------------------------ IPC ------------------------------------ */
+function registerIpc() {
+  ipcMain.handle('state:get', () => ({
+    version: app.getVersion(),
+    entries: entries(),
+    settings: store.settings,
+    activity: store.activity.slice(0, 200),
+    aniwatch: { found: !!aniwatch.findDataDir() },
+    cloud: cloudState,
+  }));
+
+  const wrap = fn => async (...a) => {
+    try { return { ok: true, data: await fn(...a) }; } catch (e) { return { ok: false, error: e.message, network: !!e.network }; }
+  };
+  ipcMain.handle('anilist:home', wrap(() => anilist.home()));
+  ipcMain.handle('anilist:browse', wrap((_e, f, page) => anilist.browse(f || {}, page || 1)));
+  ipcMain.handle('anilist:details', wrap(async (_e, id) => {
+    const m = await anilist.details(id);
+    // la fiche de l'entrée suit la fiche à jour (épisodes sortis, statut…)
+    const e = store.list.entries[m.id];
+    if (e) { e.media = anilist.slim(m); e.mediaAt = Date.now(); save('list'); }
+    return { ...m, description: anilist.cleanDescription(m.description) };
+  }));
+  ipcMain.handle('anilist:genres', wrap(() => anilist.genres()));
+
+  ipcMain.handle('entry:save', (_e, id, patch, media) => {
+    id = +id;
+    if (!id) return null;
+    const before = store.list.entries[id] || null;
+    const slim = media ? anilist.slim(media) : null;
+    if (!before && !slim) return null;
+    const after = L.applyUpdate(before, { ...patch, id }, slim);
+    store.list.entries[id] = after;
+    save('list');
+    const act = log(after, L.describe(before, after), before);
+    queuePush(after);
+    if (after.status === 'COMPLETED' && (!before || before.status !== 'COMPLETED')) {
+      if (ednid) ednidLink.addStat('anirate_completed', 1).catch(() => {});
+    }
+    return { entry: after, activity: act };
+  });
+  ipcMain.handle('entry:remove', async (_e, id) => {
+    const before = store.list.entries[id];
+    if (!before) return false;
+    delete store.list.entries[id];
+    pushQueue.delete(+id);
+    save('list');
+    log(before, L.describe(before, null));
+    if (store.settings.cloudSync) {
+      const acc = cloud.usable(account) ? account : await getAccount();
+      if (cloud.usable(acc)) cloud.remove(acc, id).catch(() => {});
+    }
+    return true;
+  });
+
+  ipcMain.handle('settings:set', (_e, patch) => {
+    const allowed = ['titleLang', 'scoreSystem', 'aniwatchSync', 'cloudSync', 'customLists', 'hideAdult'];
+    for (const k of allowed) if (patch && Object.prototype.hasOwnProperty.call(patch, k)) store.settings[k] = patch[k];
+    if (Array.isArray(store.settings.customLists)) store.settings.customLists = [...new Set(store.settings.customLists.map(s => String(s).trim().slice(0, 40)).filter(Boolean))].slice(0, 30);
+    save('settings');
+    if (patch && patch.cloudSync) cloudSyncNow();
+    if (patch && patch.cloudSync === false) setCloud('off');
+    return store.settings;
+  });
+
+  ipcMain.handle('aniwatch:sync', (_e, apply) => aniwatchSync(apply !== false));
+  ipcMain.handle('cloud:sync', () => cloudSyncNow().then(() => cloudState));
+  ipcMain.handle('friends:get', async (_e, mediaId) => {
+    if (!store.settings.cloudSync) return { ok: false, reason: 'off' };
+    const acc = cloud.usable(account) ? account : await getAccount();
+    return cloud.friends(acc, mediaId);
+  });
+  ipcMain.handle('media:refresh', () => refreshMedia(true));
+
+  ipcMain.handle('data:export', async () => {
+    const r = await dialog.showSaveDialog(win, {
+      title: 'Exporter ma liste',
+      defaultPath: path.join(app.getPath('documents'), `AniRate-${L.today()}.json`),
+      filters: [{ name: 'Liste AniRate', extensions: ['json'] }],
+    });
+    if (r.canceled || !r.filePath) return null;
+    fs.writeFileSync(r.filePath, JSON.stringify({ app: 'AniRate', version: 1, exportedAt: new Date().toISOString(), entries: entries(), customLists: store.settings.customLists }, null, 1));
+    return r.filePath;
+  });
+  ipcMain.handle('data:import', async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'Importer une liste AniRate', filters: [{ name: 'Liste AniRate', extensions: ['json'] }], properties: ['openFile'] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const j = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8'));
+    if (!j || !Array.isArray(j.entries)) throw new Error("Ce fichier n'est pas une liste AniRate.");
+    let n = 0;
+    for (const e of j.entries) {
+      if (!e || !+e.id || !L.STATUSES.includes(e.status)) continue;
+      const cur = store.list.entries[e.id];
+      if (cur && (cur.updatedAt || 0) >= (e.updatedAt || 0)) continue;
+      store.list.entries[e.id] = { ...e, id: +e.id };
+      queuePush(store.list.entries[e.id]);
+      n++;
+    }
+    if (Array.isArray(j.customLists)) store.settings.customLists = [...new Set([...store.settings.customLists, ...j.customLists])];
+    save('list'); save('settings');
+    send('list:replaced', entries());
+    refreshMedia();
+    return n;
+  });
+
+  ipcMain.handle('open:external', (_e, url) => {
+    if (/^https:\/\//i.test(String(url))) shell.openExternal(url);
+  });
+}
+
+/* ------------------------------------ Fenêtre ------------------------------------ */
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1360,
+    height: 860,
+    minWidth: 1000,
+    minHeight: 640,
+    backgroundColor: process.env.EDNID_THEME === 'light' ? '#f3f3f7' : '#101016',
+    title: 'AniRate',
+    autoHideMenuBar: true,
+    icon: path.join(__dirname, 'assets', 'icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\//i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file:')) { e.preventDefault(); } });
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) app.quit();
+app.on('second-instance', (_e, argv) => {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.focus();
+  if (ednid) ednid.handleArgv(argv);
+});
+
+app.whenReady().then(async () => {
+  if (!gotLock) return;
+  if (process.platform === 'win32') app.setAppUserModelId('com.ednidfactory.anirate');
+  anilist.setFetch((...a) => net.fetch(...a), typeof fetch === 'function' ? (...a) => fetch(...a) : null);
+  cloud.setFetch((...a) => net.fetch(...a));
+  DATA_DIR = path.join(app.getPath('userData'), 'data');
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  loadAll();
+  registerIpc();
+  ednid = ednidLink.bindElectron({ ipcMain, getWindow: () => win, nativeImage });
+  createWindow();
+  win.webContents.once('did-finish-load', async () => {
+    // en arrière-plan : AniWatch, liste en ligne, fiches incomplètes
+    if (store.settings.aniwatchSync) {
+      const r = await aniwatchSync(true).catch(() => null);
+      if (r && r.changes && r.changes.length) send('aniwatch:synced', r.changes.length);
+    }
+    await cloudSyncNow().catch(() => {});
+    await refreshMedia().catch(() => {});
+  });
+  // compte connecté ou déconnecté dans le launcher : on resynchronise
+  ipcMain.on('account:changed', () => cloudSyncNow().catch(() => {}));
+});
+
+app.on('before-quit', () => { flushAll(); });
+app.on('window-all-closed', () => { flushAll(); app.quit(); });
