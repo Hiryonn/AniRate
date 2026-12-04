@@ -492,7 +492,6 @@ function tabBody(m, tab) {
   const tags = (m.tags || []).filter(t => !t.isMediaSpoiler).slice(0, 12);
   const ranks = (m.rankings || []).filter(r => r.allTime || r.year).slice(0, 4);
   const links = (m.externalLinks || []).filter(l => /^https:/.test(l.url));
-  const trailer = m.trailer && m.trailer.site === 'youtube' && m.trailer.id;
   return `
     ${ranks.length ? `<div class="rankings" style="margin-bottom:6px">${ranks.map(r => `<span class="rank">${ICON.trophy}#${r.rank} ${r.type === 'RATED' ? 'mieux noté' : 'plus populaire'}${r.allTime ? ' de tous les temps' : ` ${r.season ? SEASON[r.season].toLowerCase() + ' ' : ''}${r.year}`}</span>`).join('')}</div>` : ''}
     <div id="friendsBox"></div>
@@ -503,7 +502,6 @@ function tabBody(m, tab) {
     }).join('')}</div>` : ''}
     ${charsHtml(m, 6) ? `<div class="section-title">Personnages<a class="more" data-tabgo="characters">Tout voir</a></div>${charsHtml(m, 6)}` : ''}
     ${staffHtml(m, 4) ? `<div class="section-title">Équipe<a class="more" data-tabgo="staff">Tout voir</a></div>${staffHtml(m, 4)}` : ''}
-    ${trailer ? `<div class="section-title">Bande-annonce</div><div class="trailer" data-url="https://www.youtube.com/watch?v=${esc(trailer)}" style="${cssUrl(`https://i.ytimg.com/vi/${trailer}/hqdefault.jpg`)}"><span>${ICON.play}</span></div>` : ''}
     ${tags.length ? `<div class="section-title">Thèmes</div><div class="tags-list">${tags.map(t => `<div class="tag-row"><span>${esc(t.name)}</span><b>${t.rank}%</b></div>`).join('')}</div>` : ''}
     ${recs.length ? `<div class="section-title">Si tu as aimé, essaie aussi</div><div class="row-scroll">${recs.map(card).join('')}</div>` : ''}
     ${links.length ? `<div class="section-title">Liens</div><div class="links">${links.map(l => `<button class="btn small" data-url="${esc(l.url)}">${esc(l.site)}</button>`).join('')}</div>` : ''}`;

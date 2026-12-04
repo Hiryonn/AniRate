@@ -89,7 +89,6 @@ const DETAIL = `
   synonyms source hashtag countryOfOrigin
   description(asHtml: false)
   endDate { year month day }
-  trailer { id site }
   allStudios: studios { edges { isMain node { id name } } }
   tags { name rank isMediaSpoiler category }
   externalLinks { site url type }
