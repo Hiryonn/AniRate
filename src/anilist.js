@@ -183,6 +183,7 @@ function slim(m) {
   return {
     title: t.userPreferred || t.romaji || t.english || '',
     romaji: t.romaji || '', english: t.english || '', native: t.native || '',
+    french: t.french || '',
     cover: (m.coverImage && (m.coverImage.large || m.coverImage.extraLarge)) || '',
     color: (m.coverImage && m.coverImage.color) || '',
     banner: m.bannerImage || '',

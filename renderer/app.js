@@ -69,6 +69,7 @@ function titleOf(m) {
   if (!m) return '';
   const t = m.title && typeof m.title === 'object' ? m.title : m;
   const lang = S.settings.titleLang;
+  if (lang === 'french') return t.french || t.english || t.romaji || t.userPreferred || t.title || '';
   if (lang === 'english') return t.english || t.romaji || t.userPreferred || t.title || '';
   if (lang === 'native') return t.native || t.romaji || t.userPreferred || t.title || '';
   return t.romaji || t.userPreferred || t.title || t.english || '';
@@ -631,7 +632,7 @@ function drawListBody() {
     <div class="ltable"><div class="lrow lhead"><span></span><span>Titre</span><span>Note</span><span>Progression</span><span>Format</span><span></span></div>
     ${list.map(lrow).join('')}</div></div>`).join('');
 }
-const asMedia = e => ({ id: e.id, title: { romaji: e.media && e.media.romaji, english: e.media && e.media.english, native: e.media && e.media.native, userPreferred: e.media && e.media.title }, coverImage: { large: e.media && e.media.cover }, format: e.media && e.media.format, seasonYear: e.media && e.media.year, episodes: e.media && e.media.episodes, averageScore: e.media && e.media.averageScore });
+const asMedia = e => ({ id: e.id, title: { french: e.media && e.media.french, romaji: e.media && e.media.romaji, english: e.media && e.media.english, native: e.media && e.media.native, userPreferred: e.media && e.media.title }, coverImage: { large: e.media && e.media.cover }, format: e.media && e.media.format, seasonYear: e.media && e.media.year, episodes: e.media && e.media.episodes, averageScore: e.media && e.media.averageScore });
 function lrow(e) {
   const m = e.media || {};
   const total = m.episodes;
@@ -736,7 +737,7 @@ function renderSettings() {
   view().innerHTML = `<div class="page settings">
     <h1 class="page-title">Réglages</h1><p class="page-sub">AniRate ${esc(S.version)} · Ednid Factory</p>
     <div class="panel">
-      <div class="set"><div class="set-txt"><b>Titres</b><span>Comment afficher le nom des animés.</span></div>${seg('titleLang', [['romaji', 'Romaji'], ['english', 'Anglais'], ['native', 'Japonais']])}</div>
+      <div class="set"><div class="set-txt"><b>Titres</b><span>Comment afficher le nom des animés. En français : le titre français officiel quand il est connu (Wikipédia / Wikidata), sinon le titre anglais.</span></div>${seg('titleLang', [['french', 'Français'], ['romaji', 'Romaji'], ['english', 'Anglais'], ['native', 'Japonais']])}</div>
       <div class="set"><div class="set-txt"><b>Résumés en français</b><span>Les résumés d'AniList sont en anglais : AniRate les traduit automatiquement (une seule fois par animé, gardé sur ce PC).</span></div>${sw('frSynopsis')}</div>
       <div class="set"><div class="set-txt"><b>Notation</b><span>Tes notes sont gardées sur 100 : changer d'échelle ne perd rien.</span></div>${seg('scoreSystem', [['10', 'Sur 10'], ['100', 'Sur 100'], ['5', '5 étoiles']])}</div>
     </div>
@@ -758,7 +759,7 @@ function renderSettings() {
     </div>
     <p class="dim small" style="margin-top:22px">Fiches et images : AniList (API publique, usage non commercial). Notes et chiffres de la communauté : utilisateurs d'AniRate uniquement. AniRate n'est pas lié à AniList.</p>
   </div>`;
-  view().querySelectorAll('[data-set]').forEach(b => b.onclick = async () => { S.settings = await api.setSettings({ [b.dataset.set]: b.dataset.val }); renderSettings(); });
+  view().querySelectorAll('[data-set]').forEach(b => b.onclick = async () => { S.settings = await api.setSettings({ [b.dataset.set]: b.dataset.val }); if (b.dataset.set === 'titleLang') S.homeData = null; renderSettings(); });
   view().querySelectorAll('[data-toggle]').forEach(b => b.onclick = async () => { const k = b.dataset.toggle; S.settings = await api.setSettings({ [k]: !S.settings[k] }); renderSettings(); });
   const aw = $('[data-aw-sync]');
   if (aw) aw.onclick = runAniwatchSync;

@@ -8,6 +8,7 @@ const L = require('./src/list');
 const aniwatch = require('./src/aniwatch');
 const cloud = require('./src/cloud');
 const translate = require('./src/translate');
+const frtitles = require('./src/frtitles');
 
 let win = null;
 let ednid = null;
@@ -16,7 +17,7 @@ let DATA_DIR;
 const store = {
   list: { entries: {} },
   settings: {
-    titleLang: 'romaji', // romaji | english | native
+    titleLang: 'french', // french | romaji | english | native
     scoreSystem: '10', // 10 | 100 | 5
     aniwatchSync: true,
     cloudSync: true,
@@ -44,6 +45,12 @@ function loadAll() {
     for (const e of Object.values(store.list.entries)) if (e.media) e.media.averageScore = null;
     store.list.communityScores = 1;
     setTimeout(() => save('list'), 0);
+  }
+  // 1.2.0 : titres en français par défaut (l'ancien défaut était le romaji)
+  if (!store.settings.frTitlesDefault) {
+    if (store.settings.titleLang === 'romaji') store.settings.titleLang = 'french';
+    store.settings.frTitlesDefault = 1;
+    setTimeout(() => save('settings'), 0);
   }
 }
 const timers = {};
@@ -170,7 +177,37 @@ async function withCommunity(medias) {
   const list = medias.filter(Boolean);
   const stats = await communityStats(list.map(m => m.id)).catch(() => new Map());
   for (const m of list) cloud.applyCommunity(m, stats.get(m.id) || null);
+  await withFrench(list);
   return medias;
+}
+
+/* ------------------------------ Titres en français ------------------------------ */
+// AniList n'a pas de titre français : titres officiels pris dans Wikidata, gardés sur le PC.
+// Ajoute title.french aux fiches (et à leurs fiches liées) quand les titres sont réglés en français.
+async function withFrench(medias) {
+  if (store.settings.titleLang !== 'french') return medias;
+  const objs = medias.filter(m => m && m.id && m.title && typeof m.title === 'object');
+  if (!objs.length) return medias;
+  try {
+    const r = await frtitles.lookup(store.translations, objs);
+    for (const m of objs) if (r.titles.has(m.id)) m.title.french = r.titles.get(m.id);
+    if (r.added) save('translations');
+  } catch { /* hors ligne : titres d'origine */ }
+  return medias;
+}
+// Titre français gardé avec chaque entrée de ma liste
+async function refreshTitles() {
+  if (store.settings.titleLang !== 'french') return;
+  const list = entries().filter(e => e.media);
+  if (!list.length) return;
+  const r = await frtitles.lookup(store.translations, list.map(e => ({ id: e.id, title: { english: e.media.english, romaji: e.media.romaji } })));
+  let changed = false;
+  for (const e of list) {
+    const fr = r.titles.get(e.id);
+    if (fr && e.media.french !== fr) { e.media.french = fr; changed = true; }
+  }
+  if (r.added) save('translations');
+  if (changed) { save('list'); send('list:replaced', entries()); }
 }
 // Note moyenne AniRate gardée avec chaque entrée de ma liste (tri « Note moyenne », cartes du profil)
 async function refreshScores() {
@@ -258,6 +295,7 @@ function registerIpc() {
     const m = await anilist.details(id);
     const recs = ((m.recommendations && m.recommendations.nodes) || []).map(n => n.mediaRecommendation);
     await withCommunity([m, ...recs]);
+    await withFrench(((m.relations && m.relations.edges) || []).map(x => x.node));
     // la fiche de l'entrée suit la fiche à jour (épisodes sortis, statut…)
     const e = store.list.entries[m.id];
     if (e) { e.media = anilist.slim(m); e.mediaAt = Date.now(); save('list'); }
@@ -311,6 +349,7 @@ function registerIpc() {
     for (const k of allowed) if (patch && Object.prototype.hasOwnProperty.call(patch, k)) store.settings[k] = patch[k];
     if (Array.isArray(store.settings.customLists)) store.settings.customLists = [...new Set(store.settings.customLists.map(s => String(s).trim().slice(0, 40)).filter(Boolean))].slice(0, 30);
     save('settings');
+    if (patch && patch.titleLang === 'french') refreshTitles().catch(() => {});
     if (patch && patch.cloudSync) cloudSyncNow();
     if (patch && patch.cloudSync === false) setCloud('off');
     return store.settings;
@@ -397,6 +436,7 @@ app.whenReady().then(async () => {
   anilist.setFetch((...a) => net.fetch(...a), typeof fetch === 'function' ? (...a) => fetch(...a) : null);
   cloud.setFetch((...a) => net.fetch(...a));
   translate.setFetch((...a) => net.fetch(...a));
+  frtitles.setFetch((...a) => net.fetch(...a));
   DATA_DIR = path.join(app.getPath('userData'), 'data');
   fs.mkdirSync(DATA_DIR, { recursive: true });
   loadAll();
@@ -412,6 +452,7 @@ app.whenReady().then(async () => {
     await cloudSyncNow().catch(() => {});
     await refreshMedia().catch(() => {});
     await refreshScores().catch(() => {});
+    await refreshTitles().catch(() => {});
   });
   // compte connecté ou déconnecté dans le launcher : on resynchronise
   ipcMain.on('account:changed', () => cloudSyncNow().catch(() => {}));

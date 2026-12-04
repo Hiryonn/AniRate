@@ -169,5 +169,12 @@ test('découpage des résumés à traduire', () => {
   assert.ok(c.length >= 2 && c.every(x => x.length <= 4500));
   assert.notStrictEqual(tr.hash('a'), tr.hash('b'));
 });
+test('titres français (Wikidata) remis en forme', () => {
+  const f = require('../src/frtitles');
+  assert.strictEqual(f.pick({ fr: "saison 2 de L'Attaque des Titans" }), "L'Attaque des Titans, saison 2");
+  assert.strictEqual(f.pick({ fr: "Les Carnets de l'apothicaire, saison 1" }), "Les Carnets de l'apothicaire");
+  assert.strictEqual(f.pick({ series: 'My Hero Academia' }, { title: { romaji: 'Boku no Hero Academia 7th Season' } }), 'My Hero Academia, saison 7');
+  assert.strictEqual(f.pick(undefined, {}), '');
+});
 
 console.log(`${n} tests OK`);
