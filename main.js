@@ -7,6 +7,7 @@ const anilist = require('./src/anilist');
 const L = require('./src/list');
 const aniwatch = require('./src/aniwatch');
 const cloud = require('./src/cloud');
+const translate = require('./src/translate');
 
 let win = null;
 let ednid = null;
@@ -21,10 +22,12 @@ const store = {
     cloudSync: true,
     customLists: [],
     hideAdult: true,
+    frSynopsis: true, // résumés traduits en français
   },
   activity: [],
+  translations: {}, // id AniList -> { h, fr }
 };
-const FILES = { list: 'list.json', settings: 'settings.json', activity: 'activity.json' };
+const FILES = { list: 'list.json', settings: 'settings.json', activity: 'activity.json', translations: 'translations.json' };
 let cloudState = { status: 'off', message: '' }; // off | ok | missing-table | error | no-account
 
 /* --------------------------------- Stockage --------------------------------- */
@@ -258,7 +261,16 @@ function registerIpc() {
     // la fiche de l'entrée suit la fiche à jour (épisodes sortis, statut…)
     const e = store.list.entries[m.id];
     if (e) { e.media = anilist.slim(m); e.mediaAt = Date.now(); save('list'); }
-    return { ...m, description: anilist.cleanDescription(m.description) };
+    const description = anilist.cleanDescription(m.description);
+    let descriptionFr = null;
+    if (store.settings.frSynopsis !== false && description) {
+      try {
+        const r = await translate.toFrench(store.translations, m.id, description);
+        descriptionFr = r.fr;
+        if (!r.cached) save('translations');
+      } catch { /* hors ligne : on garde l'anglais */ }
+    }
+    return { ...m, description, descriptionFr };
   }));
   ipcMain.handle('anilist:genres', wrap(() => anilist.genres()));
 
@@ -295,7 +307,7 @@ function registerIpc() {
   });
 
   ipcMain.handle('settings:set', (_e, patch) => {
-    const allowed = ['titleLang', 'scoreSystem', 'aniwatchSync', 'cloudSync', 'customLists', 'hideAdult'];
+    const allowed = ['titleLang', 'scoreSystem', 'aniwatchSync', 'cloudSync', 'customLists', 'hideAdult', 'frSynopsis'];
     for (const k of allowed) if (patch && Object.prototype.hasOwnProperty.call(patch, k)) store.settings[k] = patch[k];
     if (Array.isArray(store.settings.customLists)) store.settings.customLists = [...new Set(store.settings.customLists.map(s => String(s).trim().slice(0, 40)).filter(Boolean))].slice(0, 30);
     save('settings');
@@ -384,6 +396,7 @@ app.whenReady().then(async () => {
   if (process.platform === 'win32') app.setAppUserModelId('com.ednidfactory.anirate');
   anilist.setFetch((...a) => net.fetch(...a), typeof fetch === 'function' ? (...a) => fetch(...a) : null);
   cloud.setFetch((...a) => net.fetch(...a));
+  translate.setFetch((...a) => net.fetch(...a));
   DATA_DIR = path.join(app.getPath('userData'), 'data');
   fs.mkdirSync(DATA_DIR, { recursive: true });
   loadAll();

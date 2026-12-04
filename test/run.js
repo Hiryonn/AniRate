@@ -162,5 +162,12 @@ test('notes AniRate à la place de celles d\'AniList', () => {
   assert.strictEqual(none.popularity, 0);
   assert.strictEqual(none.favourites, 0);
 });
+test('découpage des résumés à traduire', () => {
+  const tr = require('../src/translate');
+  const long = ('Phrase un. '.repeat(600)).trim() + '\n\nFin.';
+  const c = tr.chunks(long);
+  assert.ok(c.length >= 2 && c.every(x => x.length <= 4500));
+  assert.notStrictEqual(tr.hash('a'), tr.hash('b'));
+});
 
 console.log(`${n} tests OK`);

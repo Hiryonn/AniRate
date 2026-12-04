@@ -404,8 +404,8 @@ async function renderAnime(id) {
           ${m.season && m.seasonYear ? `<span class="chip click" data-browse='${esc(JSON.stringify({ season: m.season, year: m.seasonYear }))}'>${esc(SEASON[m.season])} ${m.seasonYear}</span>` : ''}
           ${(m.genres || []).map(g => `<span class="chip click" data-browse='${esc(JSON.stringify({ genre: g, sort: 'popular' }))}'>${esc(genreFr(g))}</span>`).join('')}
         </div>
-        <div class="synopsis clamp" id="synopsis">${esc(m.description || 'Pas de résumé pour cet animé.')}</div>
-        ${(m.description || '').length > 420 ? '<a class="small" id="moreSyn">Lire la suite</a>' : ''}
+        <div class="synopsis clamp" id="synopsis">${esc(m.descriptionFr || m.description || 'Pas de résumé pour cet animé.')}</div>
+        <div class="small" style="display:flex;gap:14px;margin-top:4px">${(m.descriptionFr || m.description || '').length > 420 ? '<a id="moreSyn">Lire la suite</a>' : ''}${m.descriptionFr ? '<a class="dim" id="synLang" title="Résumé traduit automatiquement de l\'anglais">Voir l\'original (anglais)</a>' : ''}</div>
         <div id="mine"></div>
       </div>
     </div>
@@ -419,6 +419,13 @@ async function renderAnime(id) {
   renderMine();
   const more = $('#moreSyn');
   if (more) more.onclick = () => { $('#synopsis').classList.toggle('clamp'); more.textContent = $('#synopsis').classList.contains('clamp') ? 'Lire la suite' : 'Réduire'; };
+  const lang = $('#synLang');
+  if (lang) lang.onclick = () => {
+    const fr = lang.dataset.en !== '1';
+    $('#synopsis').textContent = fr ? m.description : m.descriptionFr;
+    lang.dataset.en = fr ? '1' : '';
+    lang.textContent = fr ? 'Voir en français' : 'Voir l\'original (anglais)';
+  };
   view().querySelectorAll('.tab').forEach(b => b.onclick = () => {
     S.params = { ...S.params, tab: b.dataset.tab };
     view().querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === b));
@@ -730,6 +737,7 @@ function renderSettings() {
     <h1 class="page-title">Réglages</h1><p class="page-sub">AniRate ${esc(S.version)} · Ednid Factory</p>
     <div class="panel">
       <div class="set"><div class="set-txt"><b>Titres</b><span>Comment afficher le nom des animés.</span></div>${seg('titleLang', [['romaji', 'Romaji'], ['english', 'Anglais'], ['native', 'Japonais']])}</div>
+      <div class="set"><div class="set-txt"><b>Résumés en français</b><span>Les résumés d'AniList sont en anglais : AniRate les traduit automatiquement (une seule fois par animé, gardé sur ce PC).</span></div>${sw('frSynopsis')}</div>
       <div class="set"><div class="set-txt"><b>Notation</b><span>Tes notes sont gardées sur 100 : changer d'échelle ne perd rien.</span></div>${seg('scoreSystem', [['10', 'Sur 10'], ['100', 'Sur 100'], ['5', '5 étoiles']])}</div>
     </div>
     <div class="section-title">AniWatch</div>
