@@ -36,6 +36,12 @@ function loadAll() {
     } catch { /* premier lancement */ }
   }
   if (!store.list.entries || typeof store.list.entries !== 'object') store.list.entries = {};
+  // 1.1.0 : les notes moyennes ne viennent plus d'AniList ; on efface celles gardées en 1.0.0
+  if (!store.list.communityScores) {
+    for (const e of Object.values(store.list.entries)) if (e.media) e.media.averageScore = null;
+    store.list.communityScores = 1;
+    setTimeout(() => save('list'), 0);
+  }
 }
 const timers = {};
 function writeNow(key) {
@@ -125,7 +131,7 @@ async function refreshMedia(force = false) {
   if (!ids.length) return 0;
   let n = 0;
   try {
-    for (const m of await anilist.cards(ids)) {
+    for (const m of await withCommunity(await anilist.cards(ids))) {
       const e = store.list.entries[m.id];
       if (!e) continue;
       e.media = anilist.slim(m);
@@ -135,6 +141,56 @@ async function refreshMedia(force = false) {
   } catch { return 0; }
   if (n) { save('list'); send('list:replaced', entries()); }
   return n;
+}
+
+/* ------------------- Notes de la communauté (utilisateurs AniRate) ------------------- */
+const commCache = new Map(); // id -> { at, s }
+const COMM_TTL = 2 * 60 * 1000;
+async function communityAccount() {
+  return cloud.usable(account) ? account : await getAccount();
+}
+async function communityStats(ids) {
+  const now = Date.now();
+  const want = [...new Set(ids.map(Number).filter(Boolean))];
+  const missing = want.filter(id => !commCache.has(id) || now - commCache.get(id).at > COMM_TTL);
+  if (missing.length) {
+    const acc = await communityAccount();
+    const r = await cloud.community(acc, missing);
+    if (r.ok) for (const id of missing) commCache.set(id, { at: now, s: r.stats.get(id) || null });
+  }
+  const out = new Map();
+  for (const id of want) out.set(id, commCache.has(id) ? commCache.get(id).s : null);
+  return out;
+}
+// Toutes les fiches d'une réponse (y compris recommandations) prennent les chiffres AniRate
+async function withCommunity(medias) {
+  const list = medias.filter(Boolean);
+  const stats = await communityStats(list.map(m => m.id)).catch(() => new Map());
+  for (const m of list) cloud.applyCommunity(m, stats.get(m.id) || null);
+  return medias;
+}
+// Note moyenne AniRate gardée avec chaque entrée de ma liste (tri « Note moyenne », cartes du profil)
+async function refreshScores() {
+  const list = entries().filter(e => e.media);
+  if (!list.length) return;
+  const stats = await communityStats(list.map(e => e.id));
+  let changed = false;
+  for (const e of list) {
+    if (!stats.has(e.id)) continue;
+    const s = stats.get(e.id);
+    const avg = s && s.scored ? Math.round(s.mean) : null;
+    if (e.media.averageScore !== avg) { e.media.averageScore = avg; changed = true; }
+  }
+  if (changed) { save('list'); send('list:replaced', entries()); }
+}
+// « Les mieux notés » : classement des notes AniRate, fiches complétées par AniList
+async function communityTop(n = 30) {
+  const acc = await communityAccount();
+  const r = await cloud.top(acc, n);
+  if (!r.ok || !r.rows.length) return [];
+  const cards = await anilist.cards(r.rows.map(x => x.id));
+  const byId = new Map(cards.map(m => [m.id, m]));
+  return withCommunity(r.rows.map(x => byId.get(x.id)).filter(Boolean));
 }
 
 /* ---------------------------------- AniWatch ---------------------------------- */
@@ -173,10 +229,32 @@ function registerIpc() {
   const wrap = fn => async (...a) => {
     try { return { ok: true, data: await fn(...a) }; } catch (e) { return { ok: false, error: e.message, network: !!e.network }; }
   };
-  ipcMain.handle('anilist:home', wrap(() => anilist.home()));
-  ipcMain.handle('anilist:browse', wrap((_e, f, page) => anilist.browse(f || {}, page || 1)));
+  ipcMain.handle('anilist:home', wrap(async () => {
+    const d = await anilist.home();
+    await withCommunity([...d.trending, ...d.season_, ...d.popular]);
+    d.top = await communityTop(16).catch(() => []);
+    return d;
+  }));
+  ipcMain.handle('anilist:browse', wrap(async (_e, f, page) => {
+    f = f || {};
+    if (f.sort === 'score') {
+      // tri par note : seulement les animés notés sur AniRate, filtres appliqués ici
+      if ((page || 1) > 1) return { items: [], hasNext: false };
+      const q = String(f.q || '').toLowerCase();
+      const items = (await communityTop(50)).filter(m =>
+        (!f.genre || (m.genres || []).includes(f.genre)) && (!f.year || m.seasonYear === +f.year) &&
+        (!f.season || m.season === f.season) && (!f.format || m.format === f.format) && (!f.status || m.status === f.status) &&
+        (!q || Object.values(m.title || {}).some(t => String(t || '').toLowerCase().includes(q))));
+      return { items, hasNext: false };
+    }
+    const r = await anilist.browse(f, page || 1);
+    await withCommunity(r.items);
+    return r;
+  }));
   ipcMain.handle('anilist:details', wrap(async (_e, id) => {
     const m = await anilist.details(id);
+    const recs = ((m.recommendations && m.recommendations.nodes) || []).map(n => n.mediaRecommendation);
+    await withCommunity([m, ...recs]);
     // la fiche de l'entrée suit la fiche à jour (épisodes sortis, statut…)
     const e = store.list.entries[m.id];
     if (e) { e.media = anilist.slim(m); e.mediaAt = Date.now(); save('list'); }
@@ -195,6 +273,7 @@ function registerIpc() {
     save('list');
     const act = log(after, L.describe(before, after), before);
     queuePush(after);
+    commCache.delete(id); // ma note compte dans la moyenne dès l'envoi
     if (after.status === 'COMPLETED' && (!before || before.status !== 'COMPLETED')) {
       if (ednid) ednidLink.addStat('anirate_completed', 1).catch(() => {});
     }
@@ -205,6 +284,7 @@ function registerIpc() {
     if (!before) return false;
     delete store.list.entries[id];
     pushQueue.delete(+id);
+    commCache.delete(+id);
     save('list');
     log(before, L.describe(before, null));
     if (store.settings.cloudSync) {
@@ -318,6 +398,7 @@ app.whenReady().then(async () => {
     }
     await cloudSyncNow().catch(() => {});
     await refreshMedia().catch(() => {});
+    await refreshScores().catch(() => {});
   });
   // compte connecté ou déconnecté dans le launcher : on resynchronise
   ipcMain.on('account:changed', () => cloudSyncNow().catch(() => {}));

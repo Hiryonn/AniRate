@@ -151,5 +151,16 @@ test('ligne en ligne sans notes perso', () => {
   assert.ok(!('notes' in row));
   assert.strictEqual(cloud.fromRow({ ...row, media_id: 1 }).score, 80);
 });
+test('notes AniRate à la place de celles d\'AniList', () => {
+  const m = cloud.applyCommunity({ id: 5, averageScore: 88, popularity: 99999, rankings: [{ rank: 1 }] }, { members: 3, scored: 2, mean: 72.5, favourites: 1, scoreDistribution: [{ score: 70, amount: 1 }], statusDistribution: [{ status: 'COMPLETED', amount: 3 }] });
+  assert.strictEqual(m.averageScore, 73);
+  assert.strictEqual(m.scoreCount, 2);
+  assert.strictEqual(m.popularity, 3);
+  assert.deepStrictEqual(m.rankings, []);
+  const none = cloud.applyCommunity({ id: 6, averageScore: 90, popularity: 5000, favourites: 300 }, null);
+  assert.strictEqual(none.averageScore, null, 'sans vote AniRate : pas de note');
+  assert.strictEqual(none.popularity, 0);
+  assert.strictEqual(none.favourites, 0);
+});
 
 console.log(`${n} tests OK`);

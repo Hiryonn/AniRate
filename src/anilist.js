@@ -75,7 +75,7 @@ async function gql(query, variables = {}, tries = 3) {
 
 /* ------------------------------------ Champs ------------------------------------ */
 const CARD = `
-  id idMal isAdult format status episodes duration season seasonYear averageScore popularity genres
+  id idMal isAdult format status episodes duration season seasonYear genres
   startDate { year month day }
   title { romaji english native userPreferred }
   coverImage { extraLarge large color }
@@ -86,14 +86,12 @@ const CARD = `
 
 const DETAIL = `
   ${CARD}
-  synonyms source meanScore favourites hashtag countryOfOrigin
+  synonyms source hashtag countryOfOrigin
   description(asHtml: false)
   endDate { year month day }
   trailer { id site }
   allStudios: studios { edges { isMain node { id name } } }
   tags { name rank isMediaSpoiler category }
-  rankings { rank type allTime season year context }
-  stats { scoreDistribution { score amount } statusDistribution { status amount } }
   externalLinks { site url type }
   relations { edges { relationType node { id type format status seasonYear title { userPreferred romaji english } coverImage { large color } } } }
   characters(sort: [ROLE, RELEVANCE, ID], perPage: 12) {
@@ -124,7 +122,7 @@ async function cards(ids) {
 }
 
 const SORTS = {
-  trending: 'TRENDING_DESC', popular: 'POPULARITY_DESC', score: 'SCORE_DESC', recent: 'START_DATE_DESC',
+  trending: 'TRENDING_DESC', popular: 'POPULARITY_DESC', recent: 'START_DATE_DESC',
   title: 'TITLE_ROMAJI', match: 'SEARCH_MATCH',
 };
 
@@ -143,7 +141,6 @@ async function browse(f = {}, page = 1, perPage = 30) {
   add('season', 'MediaSeason', f.season || '');
   add('format', 'MediaFormat', f.format || '');
   add('status', 'MediaStatus', f.status || '');
-  if (f.sort === 'score') args.push('averageScore_greater: 1');
   const q = `query (${decl.join(', ')}) { Page(page: $page, perPage: $perPage) { pageInfo { hasNextPage } media(${args.join(', ')}) { ${CARD} } } }`;
   const d = await gql(q, vars);
   return { items: d.Page.media, hasNext: d.Page.pageInfo.hasNextPage };
@@ -161,10 +158,10 @@ async function home() {
     trending: Page(perPage: 16) { media(type: ANIME, isAdult: false, sort: TRENDING_DESC) { ${CARD} } }
     season: Page(perPage: 16) { media(type: ANIME, isAdult: false, season: $season, seasonYear: $year, sort: POPULARITY_DESC) { ${CARD} } }
     popular: Page(perPage: 16) { media(type: ANIME, isAdult: false, sort: POPULARITY_DESC) { ${CARD} } }
-    top: Page(perPage: 16) { media(type: ANIME, isAdult: false, sort: SCORE_DESC) { ${CARD} } }
   }`;
   const d = await gql(q, { season, year });
-  return { season, year, trending: d.trending.media, season_: d.season.media, popular: d.popular.media, top: d.top.media };
+  // « Les mieux notés » vient des notes AniRate (ajouté par main.js)
+  return { season, year, trending: d.trending.media, season_: d.season.media, popular: d.popular.media, top: [] };
 }
 
 async function genres() {
@@ -195,7 +192,7 @@ function slim(m) {
     year: m.seasonYear || (m.startDate && m.startDate.year) || null,
     season: m.season || '',
     genres: m.genres || [],
-    averageScore: m.averageScore || null,
+    averageScore: m.averageScore || null, // note AniRate quand main.js l'a ajoutée, jamais celle d'AniList
     studio: (m.studios && m.studios.nodes && m.studios.nodes[0] && m.studios.nodes[0].name) || '',
   };
 }

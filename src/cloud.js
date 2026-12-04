@@ -114,6 +114,46 @@ async function friends(acc, mediaId) {
   };
 }
 
+/* ----------------------- Notes de la communauté AniRate -----------------------
+ * Seulement les utilisateurs d'AniRate (comptes Ednid) : moyenne, nombre de votes,
+ * répartition des notes et des statuts. Fonctions SQL anirate_community / anirate_top
+ * (anonymes : aucun nom ni identifiant ne sort). */
+async function community(acc, ids) {
+  if (!usable(acc)) return NO_ACCOUNT;
+  const list = [...new Set(ids.map(Number).filter(n => n > 0))];
+  const out = new Map();
+  for (let i = 0; i < list.length; i += 200) {
+    const r = await call(acc, 'POST', 'rpc/anirate_community', { ids: list.slice(i, i + 200) });
+    if (!r.ok) return r;
+    for (const x of r.data || []) {
+      out.set(x.media_id, {
+        members: x.members || 0, scored: x.scored || 0, mean: x.mean == null ? null : +x.mean, favourites: x.favourites || 0,
+        scoreDistribution: x.score_dist || [], statusDistribution: x.status_dist || [],
+      });
+    }
+  }
+  return { ok: true, stats: out };
+}
+
+async function top(acc, n = 30) {
+  if (!usable(acc)) return NO_ACCOUNT;
+  const r = await call(acc, 'POST', 'rpc/anirate_top', { n });
+  return r.ok ? { ok: true, rows: (r.data || []).map(x => ({ id: x.media_id, mean: +x.mean, scored: x.scored })) } : r;
+}
+
+// Remplace les chiffres d'AniList (note, popularité, favoris, classements, répartitions) par ceux d'AniRate
+function applyCommunity(m, s) {
+  if (!m) return m;
+  m.averageScore = s && s.scored ? Math.round(s.mean) : null;
+  m.meanScore = m.averageScore;
+  m.scoreCount = s ? s.scored : 0;
+  m.popularity = s ? s.members : 0;
+  m.favourites = s ? s.favourites : 0;
+  m.rankings = [];
+  m.stats = { scoreDistribution: s ? s.scoreDistribution : [], statusDistribution: s ? s.statusDistribution : [] };
+  return m;
+}
+
 /**
  * Fusion au démarrage : la version la plus récente de chaque animé gagne.
  * Renvoie { local: entrées à écrire en local, upload: entrées locales plus récentes à envoyer }.
@@ -133,4 +173,4 @@ function merge(localEntries, remoteEntries) {
   return { local: toLocal, upload };
 }
 
-module.exports = { setFetch, usable, push, remove, pull, friends, merge, toRow, fromRow };
+module.exports = { setFetch, usable, push, remove, pull, friends, community, top, applyCommunity, merge, toRow, fromRow };

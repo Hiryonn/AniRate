@@ -309,8 +309,8 @@ async function renderHome() {
       row('Tendances du moment', d.trending, { sort: 'trending' }),
       row(`Cette saison · ${SEASON[d.season]} ${d.year}`, d.season_, { season: d.season, year: d.year, sort: 'popular' }),
       row('Les plus populaires', d.popular, { sort: 'popular' }),
-      row('Les mieux notés', d.top, { sort: 'score' }),
-    ].join('') + `<p class="dim small" style="margin-top:30px">Fiches, affiches et notes moyennes : AniList (API publique). Tes notes et ta liste restent à toi.</p>`;
+      d.top.length ? row('Les mieux notés sur AniRate', d.top, { sort: 'score' }) : '',
+    ].join('') + `<p class="dim small" style="margin-top:30px">Notes moyennes : uniquement les votes des utilisateurs d'AniRate. Fiches et affiches : AniList (API publique).</p>`;
   } catch (e) {
     const box = $('#homeRows');
     if (box) { box.innerHTML = errorBox(e.message, true); $('[data-retry]', box).onclick = () => { S.homeData = null; renderHome(); }; }
@@ -342,7 +342,7 @@ async function renderBrowse() {
       <div class="field"><label>Saison</label><select class="select" name="season">${opt('', 'Toutes', f.season)}${Object.entries(SEASON).map(([k, v]) => opt(k, v, f.season)).join('')}</select></div>
       <div class="field"><label>Format</label><select class="select" name="format">${opt('', 'Tous', f.format)}${Object.entries(FORMAT).map(([k, v]) => opt(k, v, f.format)).join('')}</select></div>
       <div class="field"><label>Diffusion</label><select class="select" name="status">${opt('', 'Toutes', f.status)}${Object.entries(MSTATUS).filter(([k]) => k !== 'HIATUS').map(([k, v]) => opt(k, v, f.status)).join('')}</select></div>
-      <div class="field"><label>Trier par</label><select class="select" name="sort">${opt('', 'Pertinence', f.sort)}${opt('popular', 'Popularité', f.sort)}${opt('score', 'Note moyenne', f.sort)}${opt('trending', 'Tendance', f.sort)}${opt('recent', 'Plus récents', f.sort)}${opt('title', 'Titre', f.sort)}</select></div>
+      <div class="field"><label>Trier par</label><select class="select" name="sort">${opt('', 'Pertinence', f.sort)}${opt('popular', 'Popularité', f.sort)}${opt('score', 'Note AniRate', f.sort)}${opt('trending', 'Tendance', f.sort)}${opt('recent', 'Plus récents', f.sort)}${opt('title', 'Titre', f.sort)}</select></div>
     </form>
     <div id="results">${loading()}</div>
   </div>`;
@@ -466,8 +466,8 @@ function infoList(m, studios) {
     ['Début', fmtDate(m.startDate)],
     ['Fin', fmtDate(m.endDate)],
     ['Saison', m.season ? `${SEASON[m.season]} ${m.seasonYear || ''}` : ''],
-    ['Note moyenne', m.averageScore ? `${m.averageScore} %` : ''],
-    ['Popularité', m.popularity ? fmtNum(m.popularity) + ' listes' : ''],
+    ['Note moyenne AniRate', m.averageScore ? `${m.averageScore} % (${m.scoreCount} vote${m.scoreCount > 1 ? 's' : ''})` : 'Pas encore de vote'],
+    ['Dans les listes', m.popularity ? fmtNum(m.popularity) + ' utilisateur' + (m.popularity > 1 ? 's' : '') + ' AniRate' : ''],
     ['Favoris', m.favourites ? fmtNum(m.favourites) : ''],
     ['Studios', studios.join(', ')],
     ['Source', SOURCE[m.source] || m.source],
@@ -528,12 +528,13 @@ function statsTab(m) {
   const map = { CURRENT: 'CURRENT', PLANNING: 'PLANNING', COMPLETED: 'COMPLETED', DROPPED: 'DROPPED', PAUSED: 'PAUSED', REPEATING: 'REPEATING' };
   const total = st.reduce((n, x) => n + x.amount, 0) || 1;
   const maxS = Math.max(1, ...sc.map(x => x.amount));
+  if (!st.length) return `<div class="empty"><h2>Pas encore de chiffres</h2>Personne sur AniRate n'a encore ajouté cet animé à sa liste. Sois le premier à le noter !</div>`;
   return `
-    <div class="section-title">Dans les listes des fans d'animés</div>
+    <div class="section-title">Dans les listes AniRate</div>
     <div class="panel"><div class="dist">${st.map(x => `<div style="width:${(x.amount / total) * 100}%;background:${STATUS_COLOR[map[x.status]] || '#888'}" title="${esc(AL.STATUS_LABEL[map[x.status]] || x.status)}"></div>`).join('')}</div>
       <div class="legend">${st.map(x => `<span><i style="background:${STATUS_COLOR[map[x.status]] || '#888'}"></i>${esc(AL.STATUS_LABEL[map[x.status]] || x.status)} <b>${fmtNum(x.amount)}</b></span>`).join('')}</div></div>
     ${sc.length ? `<div class="section-title">Répartition des notes</div><div class="panel"><div class="bars">${sc.map(x => `<div class="bar"><div class="bar-val">${x.amount >= 1000 ? Math.round(x.amount / 100) / 10 + 'k' : x.amount}</div><div class="bar-fill" style="height:${(x.amount / maxS) * 100}%;background:hsl(${(x.score / 100) * 130} 70% 55%)"></div><div class="bar-lbl">${x.score}</div></div>`).join('')}</div></div>` : ''}
-    <p class="dim small">Chiffres de la communauté AniList.</p>`;
+    <p class="dim small">Chiffres des utilisateurs d'AniRate (comptes Ednid) uniquement.</p>`;
 }
 async function loadFriends(id) {
   const box = $('#friendsBox');
@@ -749,7 +750,7 @@ function renderSettings() {
       <div class="set"><div class="set-txt"><b>Importer une liste</b><span>Fusionne avec ta liste : pour chaque animé, la version la plus récente gagne.</span></div><button class="btn" data-import>Importer</button></div>
       <div class="set"><div class="set-txt"><b>Actualiser les fiches</b><span>Met à jour épisodes, genres et affiches de toute ta liste.</span></div><button class="btn" data-refresh>Actualiser</button></div>
     </div>
-    <p class="dim small" style="margin-top:22px">Fiches, images et chiffres de la communauté : AniList (API publique, usage non commercial). AniRate n'est pas lié à AniList.</p>
+    <p class="dim small" style="margin-top:22px">Fiches et images : AniList (API publique, usage non commercial). Notes et chiffres de la communauté : utilisateurs d'AniRate uniquement. AniRate n'est pas lié à AniList.</p>
   </div>`;
   view().querySelectorAll('[data-set]').forEach(b => b.onclick = async () => { S.settings = await api.setSettings({ [b.dataset.set]: b.dataset.val }); renderSettings(); });
   view().querySelectorAll('[data-toggle]').forEach(b => b.onclick = async () => { const k = b.dataset.toggle; S.settings = await api.setSettings({ [k]: !S.settings[k] }); renderSettings(); });
