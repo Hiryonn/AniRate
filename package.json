@@ -1,7 +1,7 @@
 {
   "name": "anirate",
   "productName": "AniRate",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "description": "Note tes animés, range-les dans tes listes (en cours, terminés, à voir, abandonnés) et découvre tes stats.",
   "main": "main.js",
   "author": "Ednid Factory",
