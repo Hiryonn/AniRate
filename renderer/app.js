@@ -387,7 +387,6 @@ async function renderAnime(id) {
   if (e) { e.media = { ...e.media, ...AL_slim(m), format: m.format, episodes: m.episodes, genres: m.genres }; }
   if (window.ednid) {
     window.ednid.presence({ details: 'Regarde une fiche', state: titleOf(m) }).catch(() => {});
-    window.ednid.resume({ title: titleOf(m), subtitle: e ? `${AL.STATUS_LABEL[e.status]} · AniRate` : 'Fiche AniRate', resume: `anime:${m.id}` }).catch(() => {});
   }
   const alt = [m.title.english, m.title.native].filter(x => x && x !== titleOf(m));
   const studios = ((m.allStudios && m.allStudios.edges) || []).filter(s => s.isMain).map(s => s.node.name);
@@ -864,6 +863,7 @@ function setCloudDot() {
   // « Reprendre » depuis le launcher : rouvre la dernière fiche
   const openToken = tok => { const m = /^anime:(\d+)$/.exec(tok || ''); if (m) go('anime', { id: +m[1] }); };
   if (window.ednid) {
+    window.ednid.resume(null).catch(() => {}); // plus de carte AniRate dans le launcher (efface l'ancienne)
     window.ednid.on('resume-open', openToken);
     const tok = await window.ednid.takeResume().catch(() => null);
     if (tok) return openToken(tok);
