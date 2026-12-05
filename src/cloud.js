@@ -114,6 +114,45 @@ async function friends(acc, mediaId) {
   };
 }
 
+/* ------------------------------ Profils des amis ------------------------------
+ * La sécurité de la table ne renvoie que ma liste et celles de mes amis : les autres
+ * user_id visibles sont donc forcément des amis qui utilisent AniRate. */
+async function friendsList(acc) {
+  if (!usable(acc)) return NO_ACCOUNT;
+  const r = await call(acc, 'GET', `${TABLE}?select=user_id,status&user_id=neq.${encodeURIComponent(acc.user.id)}&limit=20000`);
+  if (!r.ok) return r;
+  const by = new Map();
+  for (const x of r.data || []) {
+    const f = by.get(x.user_id) || { userId: x.user_id, total: 0, completed: 0, watching: 0 };
+    f.total++;
+    if (x.status === 'COMPLETED') f.completed++;
+    if (x.status === 'CURRENT' || x.status === 'REPEATING') f.watching++;
+    by.set(x.user_id, f);
+  }
+  if (!by.size) return { ok: true, rows: [] };
+  const p = await call(acc, 'GET', `profiles?select=id,username,display_name,avatar_url&id=in.(${[...by.keys()].map(encodeURIComponent).join(',')})`);
+  const prof = new Map(((p.ok && p.data) || []).map(x => [x.id, x]));
+  return {
+    ok: true,
+    rows: [...by.values()].map(f => {
+      const x = prof.get(f.userId) || {};
+      return { ...f, name: x.display_name || x.username || 'Ami', avatar: x.avatar_url || '' };
+    }).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)),
+  };
+}
+
+async function friendEntries(acc, userId) {
+  if (!usable(acc)) return NO_ACCOUNT;
+  const id = encodeURIComponent(String(userId || ''));
+  const [r, p] = await Promise.all([
+    call(acc, 'GET', `${TABLE}?select=*&user_id=eq.${id}&limit=5000`),
+    call(acc, 'GET', `profiles?select=id,username,display_name,avatar_url&id=eq.${id}`),
+  ]);
+  if (!r.ok) return r;
+  const x = (p.ok && p.data && p.data[0]) || {};
+  return { ok: true, name: x.display_name || x.username || 'Ami', avatar: x.avatar_url || '', rows: (r.data || []).map(fromRow) };
+}
+
 /* ----------------------- Notes de la communauté AniRate -----------------------
  * Seulement les utilisateurs d'AniRate (comptes Ednid) : moyenne, nombre de votes,
  * répartition des notes et des statuts. Fonctions SQL anirate_community / anirate_top
@@ -173,4 +212,4 @@ function merge(localEntries, remoteEntries) {
   return { local: toLocal, upload };
 }
 
-module.exports = { setFetch, usable, push, remove, pull, friends, community, top, applyCommunity, merge, toRow, fromRow };
+module.exports = { setFetch, usable, push, remove, pull, friends, friendsList, friendEntries, community, top, applyCommunity, merge, toRow, fromRow };

@@ -334,3 +334,9 @@ textarea.input { height: auto; padding: 9px 11px; resize: vertical; min-height: 
   .lrow { grid-template-columns: 46px 1fr 70px 110px 60px; }
   .lrow > :nth-child(5) { display: none; }
 }
+
+/* Amis */
+.friend.click { cursor: pointer; padding: 12px 14px; } .friend.click:hover { border-color: var(--accent); }
+.friend.click .av { width: 44px; height: 44px; font-size: 18px; }
+tr.click { cursor: pointer; } tr.click:hover td { color: var(--accent); }
+

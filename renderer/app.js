@@ -122,6 +122,8 @@ function render() {
   if (v === 'anime') return renderAnime(S.params.id);
   if (v === 'list') return renderList();
   if (v === 'profile') return renderProfile();
+  if (v === 'friends') return renderFriends();
+  if (v === 'friend') return renderFriend(S.params.id);
   if (v === 'settings') return renderSettings();
 }
 function rerenderIfLocal() {
@@ -645,11 +647,12 @@ function lrow(e) {
 }
 
 /* ===================================== Profil ===================================== */
-function renderProfile() {
-  const entries = [...S.entries.values()];
+function renderProfile(friend) {
+  if (S.view === 'friend' && !friend) return renderFriend(S.params.id);
+  const entries = friend ? friend.entries : [...S.entries.values()];
   const st = AL.stats(entries);
-  const u = S.account && S.account.signedIn && S.account.user;
-  const name = u ? u.displayName || u.username : 'Mon profil';
+  const u = friend ? { displayName: friend.name, avatarUrl: friend.avatar } : S.account && S.account.signedIn && S.account.user;
+  const name = friend ? friend.name : u ? u.displayName || u.username : 'Mon profil';
   const dm = AL.milestones(st.days);
   const em = AL.milestones(st.episodes);
   const sys = S.settings.scoreSystem;
@@ -672,7 +675,8 @@ function renderProfile() {
       <div class="profile-av" style="${u && u.avatarUrl ? cssUrl(u.avatarUrl) : ''}">${u && u.avatarUrl ? '' : esc(name[0].toUpperCase())}</div>
       <div><h1 class="page-title">${esc(name)}</h1><div class="muted">${st.completed} terminé${st.completed > 1 ? 's' : ''} · ${st.planned} à voir · ${hours(st.minutes)} devant des animés</div></div>
     </div>
-    ${!entries.length ? `<div class="empty"><h2>Ton profil se remplira tout seul</h2>Ajoute et note des animés : tes stats, tes genres préférés et tes favoris apparaîtront ici.${S.aniwatch.found ? '<br><br><button class="btn primary" data-aw-sync>Importer ce que j\'ai vu dans AniWatch</button>' : ''}</div>` : `
+    ${friend ? `<button class="btn small" data-go="friends" style="margin:-6px 0 14px">← Tous mes amis</button>` : ''}
+    ${!entries.length && friend ? `<div class="empty"><h2>Liste vide</h2>${esc(name)} n'a encore rien ajouté dans AniRate.</div>` : !entries.length ? `<div class="empty"><h2>Ton profil se remplira tout seul</h2>Ajoute et note des animés : tes stats, tes genres préférés et tes favoris apparaîtront ici.${S.aniwatch.found ? '<br><br><button class="btn primary" data-aw-sync>Importer ce que j\'ai vu dans AniWatch</button>' : ''}</div>` : `
     <div class="overview">
       <div class="ov"><div class="ov-nums">
         <div><div class="ov-num">${fmtNum(st.total)}</div><div class="ov-lbl">Animés</div></div>
@@ -694,7 +698,7 @@ function renderProfile() {
     ${st.favourites.length ? `<div class="section-title">Favoris <span class="dim small">${st.favourites.length}</span></div><div class="fav-grid">${st.favourites.map(e => `<div class="fav" data-anime="${e.id}" title="${esc(titleOf(e.media))}" style="${cssUrl(e.media && e.media.cover)}"></div>`).join('')}</div>` : ''}
 
     <div class="two">
-      <div><div class="section-title">Mes notes</div><div class="panel">${st.scoredCount ? `<div class="bars">${[10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map(k => `<div class="bar"><div class="bar-val">${st.scores[k] || ''}</div><div class="bar-fill" style="height:${((st.scores[k] || 0) / maxScore) * 100}%;background:hsl(${(k / 100) * 130} 70% 55%)"></div><div class="bar-lbl">${sys === '100' ? k : sys === '5' ? (k / 20).toString().replace('.', ',') : k / 10}</div></div>`).join('')}</div>` : '<div class="muted">Pas encore de note.</div>'}</div></div>
+      <div><div class="section-title">${friend ? 'Ses notes' : 'Mes notes'}</div><div class="panel">${st.scoredCount ? `<div class="bars">${[10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map(k => `<div class="bar"><div class="bar-val">${st.scores[k] || ''}</div><div class="bar-fill" style="height:${((st.scores[k] || 0) / maxScore) * 100}%;background:hsl(${(k / 100) * 130} 70% 55%)"></div><div class="bar-lbl">${sys === '100' ? k : sys === '5' ? (k / 20).toString().replace('.', ',') : k / 10}</div></div>`).join('')}</div>` : '<div class="muted">Pas encore de note.</div>'}</div></div>
       <div><div class="section-title">Statuts</div><div class="panel"><div class="dist">${AL.STATUSES.map(s => `<div style="width:${(st.byStatus[s] / statusTotal) * 100}%;background:${STATUS_COLOR[s]}"></div>`).join('')}</div>
         <div class="legend">${AL.STATUSES.filter(s => st.byStatus[s]).map(s => `<span><i style="background:${STATUS_COLOR[s]}"></i>${esc(AL.STATUS_LABEL[s])} <b>${st.byStatus[s]}</b></span>`).join('')}</div>
         <div class="hbars" style="margin-top:20px">${formats.map(([f, n]) => `<div class="hbar"><span>${esc(FORMAT[f] || f)}</span><div class="track"><div style="width:${(n / maxFmt) * 100}%"></div></div><span class="n">${n}</span></div>`).join('')}</div></div></div>
@@ -710,12 +714,53 @@ function renderProfile() {
 
     ${st.studios.length ? `<div class="section-title">Studios</div><div class="panel"><div class="hbars">${st.studios.map(s => `<div class="hbar"><span>${esc(s.name)}</span><div class="track"><div style="width:${(s.count / st.studios[0].count) * 100}%;background:var(--accent)"></div></div><span class="n">${s.count}</span></div>`).join('')}</div></div>` : ''}
 
-    <div class="section-title">Activité récente</div>
-    <div class="activity">${S.activity.length ? S.activity.slice(0, 30).map(a => `<div class="act"><div class="act-img" data-anime="${a.id}" style="${cssUrl(a.cover)}"></div><div class="act-text">${esc(a.text)}${/^A noté/.test(a.text) && a.score ? ` : <b style="color:var(--accent)">${esc(score(a.score))}${scoreUnit()}</b>` : ''}</div><div class="act-when">${esc(ago(a.at))}</div></div>`).join('') : '<div class="muted">Rien pour l\'instant.</div>'}</div>
+    ${friend ? friendListHtml(friend) : `<div class="section-title">Activité récente</div>
+    <div class="activity">${S.activity.length ? S.activity.slice(0, 30).map(a => `<div class="act"><div class="act-img" data-anime="${a.id}" style="${cssUrl(a.cover)}"></div><div class="act-text">${esc(a.text)}${/^A noté/.test(a.text) && a.score ? ` : <b style="color:var(--accent)">${esc(score(a.score))}${scoreUnit()}</b>` : ''}</div><div class="act-when">${esc(ago(a.at))}</div></div>`).join('') : '<div class="muted">Rien pour l\'instant.</div>'}</div>`}
     `}
   </div>`;
   const aw = $('[data-aw-sync]');
   if (aw) aw.onclick = runAniwatchSync;
+}
+
+/* ====================================== Amis ====================================== */
+const avatarHtml = (name, url, id, cls = 'av') => `<div class="${cls}" style="${url ? cssUrl(url) : `background:hsl(${[...String(id || name)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 0)} 45% 42%)`}">${url ? '' : esc(String(name || '?')[0].toUpperCase())}</div>`;
+
+async function renderFriends() {
+  view().innerHTML = `<div class="page"><h1 class="page-title">Amis</h1><p class="page-sub">Les profils AniRate de tes amis Ednid : leur liste, leurs notes et leurs stats.</p><div id="friendsGrid">${loading()}</div></div>`;
+  const r = await api.friendsList();
+  const box = $('#friendsGrid');
+  if (!box || S.view !== 'friends') return;
+  if (!r || !r.ok) {
+    box.innerHTML = `<div class="empty"><h2>Amis indisponibles</h2>${r && r.reason === 'no-account' ? 'Connecte-toi au launcher Ednid Factory et lance AniRate depuis le launcher pour voir tes amis.' : 'Impossible de joindre le serveur pour le moment.'}</div>`;
+    return;
+  }
+  if (!r.rows.length) { box.innerHTML = '<div class="empty"><h2>Personne pour l\'instant</h2>Aucun de tes amis Ednid n\'a encore de liste AniRate. Ils apparaîtront ici dès qu\'ils ajouteront un animé.</div>'; return; }
+  box.innerHTML = `<div class="friends">${r.rows.map(f => `<div class="friend click" data-friend="${esc(f.userId)}">
+    ${avatarHtml(f.name, f.avatar, f.userId)}
+    <div style="flex:1;min-width:0"><b>${esc(f.name)}</b><div class="small muted">${f.total} animé${f.total > 1 ? 's' : ''} · ${f.completed} terminé${f.completed > 1 ? 's' : ''}${f.watching ? ` · ${f.watching} en cours` : ''}</div></div></div>`).join('')}</div>`;
+}
+
+async function renderFriend(userId) {
+  view().innerHTML = `<div class="page">${loading()}</div>`;
+  const r = await api.friendProfile(userId);
+  if (S.view !== 'friend' || S.params.id !== userId) return;
+  if (!r || !r.ok) { view().innerHTML = `<div class="page">${errorBox((r && r.error) || 'Profil indisponible.', false)}</div>`; return; }
+  const entries = r.rows.map(e => ({ ...e, lists: [], notes: '' }));
+  for (const e of entries) if (!mediaCache.has(e.id)) mediaCache.set(e.id, asMedia(e));
+  renderProfile({ userId, name: r.name, avatar: r.avatar, entries });
+}
+
+// Sa liste (par statut) et nos notes en commun
+function friendListHtml(friend) {
+  const common = friend.entries.filter(e => e.score && S.entries.get(e.id) && S.entries.get(e.id).score)
+    .sort((a, b) => b.score - a.score).slice(0, 24);
+  const by = s => friend.entries.filter(e => e.status === s).sort((a, b) => (b.score || 0) - (a.score || 0) || (b.updatedAt || 0) - (a.updatedAt || 0));
+  const row = e => `<div class="card" data-anime="${e.id}"><div class="card-img" style="${cssUrl(e.media && e.media.cover)}">${e.score ? `<span class="card-badge">${esc(score(e.score))}${scoreUnit()}</span>` : ''}</div>
+      <div class="card-title">${esc(titleOf(asMedia(e)))}</div><div class="card-meta">${e.status === 'COMPLETED' || !e.progress ? esc(AL.STATUS_LABEL[e.status]) : `Ép. ${e.progress}${e.media && e.media.episodes ? ' / ' + e.media.episodes : ''}`}</div></div>`;
+  return `
+    ${common.length ? `<div class="section-title">Vos notes en commun</div><div class="panel" style="padding:6px 10px"><table class="table"><tr><th>Animé</th><th>${esc(friend.name)}</th><th>Moi</th></tr>
+      ${common.map(e => `<tr class="click" data-anime="${e.id}"><td>${esc(titleOf(asMedia(e)))}</td><td><b style="color:var(--accent)">${esc(score(e.score))}</b></td><td>${esc(score(S.entries.get(e.id).score))}</td></tr>`).join('')}</table></div>` : ''}
+    ${AL.STATUSES.map(s => { const list = by(s); return list.length ? `<div class="section-title">${esc(AL.STATUS_LABEL[s])} <span class="dim small">${list.length}</span></div><div class="grid">${list.map(row).join('')}</div>` : ''; }).join('')}`;
 }
 
 /* ===================================== Réglages ===================================== */
@@ -804,6 +849,8 @@ document.addEventListener('click', ev => {
   if (url) return api.openExternal(url.dataset.url);
   const br = t.closest('[data-browse]');
   if (br) { S.browse = { q: '', genre: '', year: '', season: '', format: '', status: '', sort: '', ...JSON.parse(br.dataset.browse) }; $('#searchInput').value = ''; return go('search'); }
+  const fr = t.closest('[data-friend]');
+  if (fr) return go('friend', { id: fr.dataset.friend });
   const a = t.closest('[data-anime]');
   if (a) return go('anime', { id: +a.dataset.anime });
   const g = t.closest('[data-go]');

@@ -155,6 +155,7 @@ async function refreshMedia(force = false) {
 
 /* ------------------- Notes de la communauté (utilisateurs AniRate) ------------------- */
 const commCache = new Map(); // id -> { at, s }
+const friendMedia = new Map(); // id AniList -> fiche légère (profils des amis)
 const COMM_TTL = 2 * 60 * 1000;
 async function communityAccount() {
   return cloud.usable(account) ? account : await getAccount();
@@ -387,6 +388,25 @@ function registerIpc() {
     if (!store.settings.cloudSync) return { ok: false, reason: 'off' };
     const acc = cloud.usable(account) ? account : await getAccount();
     return cloud.friends(acc, mediaId);
+  });
+  ipcMain.handle('friends:list', async () => {
+    const acc = cloud.usable(account) ? account : await getAccount();
+    return cloud.friendsList(acc);
+  });
+  // Profil d'un ami : sa liste en ligne, complétée par les fiches AniList (genres, durée…) pour les stats
+  ipcMain.handle('friends:profile', async (_e, userId) => {
+    const acc = cloud.usable(account) ? account : await getAccount();
+    const r = await cloud.friendEntries(acc, userId);
+    if (!r.ok) return r;
+    try {
+      const need = r.rows.filter(e => !friendMedia.has(e.id)).map(e => e.id);
+      if (need.length) for (const m of await withCommunity(await anilist.cards(need))) friendMedia.set(m.id, anilist.slim(m));
+    } catch { /* hors ligne : titres et affiches de la table seulement */ }
+    for (const e of r.rows) {
+      const m = friendMedia.get(e.id);
+      if (m) e.media = { ...m, french: (store.translations['w2' + e.id] || {}).fr || m.french || '' };
+    }
+    return r;
   });
   ipcMain.handle('media:refresh', () => refreshMedia(true));
 

@@ -32,6 +32,8 @@ contextBridge.exposeInMainWorld('api', {
   aniwatchSync: apply => call('aniwatch:sync', apply),
   cloudSync: () => call('cloud:sync'),
   friends: id => call('friends:get', id),
+  friendsList: () => call('friends:list'),
+  friendProfile: userId => call('friends:profile', userId),
   refreshMedia: () => call('media:refresh'),
   exportData: () => call('data:export'),
   importData: () => call('data:import'),
