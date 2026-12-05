@@ -91,7 +91,6 @@ const DETAIL = `
   endDate { year month day }
   allStudios: studios { edges { isMain node { id name } } }
   tags { name rank isMediaSpoiler category }
-  externalLinks { site url type }
   relations { edges { relationType node { id type format status seasonYear title { userPreferred romaji english } coverImage { large color } } } }
   characters(sort: [ROLE, RELEVANCE, ID], perPage: 12) {
     edges { role node { id name { full userPreferred } image { large } }
