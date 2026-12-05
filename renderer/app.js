@@ -6,6 +6,7 @@ const AL = window.AniRateList; // src/list.js
 /* ====================================== État ====================================== */
 const S = {
   version: '',
+  frTitles: {}, // id AniList -> titre français arrivé après l'affichage
   entries: new Map(), // id -> entrée
   settings: {},
   activity: [],
@@ -69,7 +70,7 @@ function titleOf(m) {
   if (!m) return '';
   const t = m.title && typeof m.title === 'object' ? m.title : m;
   const lang = S.settings.titleLang;
-  if (lang === 'french') return t.french || t.english || t.romaji || t.userPreferred || t.title || '';
+  if (lang === 'french') return (m.id && S.frTitles[m.id]) || t.french || t.english || t.romaji || t.userPreferred || t.title || '';
   if (lang === 'english') return t.english || t.romaji || t.userPreferred || t.title || '';
   if (lang === 'native') return t.native || t.romaji || t.userPreferred || t.title || '';
   return t.romaji || t.userPreferred || t.title || t.english || '';
@@ -735,7 +736,7 @@ function renderSettings() {
     <h1 class="page-title">Réglages</h1><p class="page-sub">AniRate ${esc(S.version)} · Ednid Factory</p>
     <div class="panel">
       <div class="set"><div class="set-txt"><b>Titres</b><span>Comment afficher le nom des animés. En français : le titre français officiel quand il est connu (Wikipédia / Wikidata), sinon le titre anglais.</span></div>${seg('titleLang', [['french', 'Français'], ['romaji', 'Romaji'], ['english', 'Anglais'], ['native', 'Japonais']])}</div>
-      <div class="set"><div class="set-txt"><b>Résumés en français</b><span>Les résumés d'AniList sont en anglais : AniRate les traduit automatiquement (une seule fois par animé, gardé sur ce PC).</span></div>${sw('frSynopsis')}</div>
+      <div class="set"><div class="set-txt"><b>Résumés, thèmes et équipe en français</b><span>AniList est en anglais : AniRate traduit automatiquement les résumés, les thèmes et les rôles de l'équipe (une seule fois, gardé sur ce PC).</span></div>${sw('frSynopsis')}</div>
       <div class="set"><div class="set-txt"><b>Notation</b><span>Tes notes sont gardées sur 100 : changer d'échelle ne perd rien.</span></div>${seg('scoreSystem', [['10', 'Sur 10'], ['100', 'Sur 100'], ['5', '5 étoiles']])}</div>
     </div>
     <div class="section-title">AniWatch</div>
@@ -848,6 +849,14 @@ function setCloudDot() {
   S.cloud = st.cloud;
   for (const e of st.entries) S.entries.set(e.id, e);
   api.onListReplaced(list => { S.entries = new Map(list.map(e => [e.id, e])); rerenderIfLocal(); });
+  // titres français arrivés après coup : on remplace le texte des cartes déjà affichées
+  api.onFrenchTitles(map => {
+    Object.assign(S.frTitles, map);
+    for (const [id, fr] of Object.entries(map)) {
+      document.querySelectorAll(`[data-anime="${id}"] .card-title, [data-anime="${id}"] .mini-title`).forEach(el => { el.textContent = fr; });
+    }
+    if (S.view === 'anime' && map[S.params.id]) { const h = document.querySelector('h1.anime-title'); if (h) h.textContent = map[S.params.id]; }
+  });
   api.onCloudState(c => { S.cloud = c; setCloudDot(); if (S.view === 'settings') renderSettings(); });
   api.onAniwatchSynced(n => toast(`AniWatch : ${n} animé${n > 1 ? 's' : ''} mis à jour dans ta liste`, 4000));
   setCloudDot();

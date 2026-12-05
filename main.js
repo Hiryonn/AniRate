@@ -184,16 +184,33 @@ async function withCommunity(medias) {
 /* ------------------------------ Titres en français ------------------------------ */
 // AniList n'a pas de titre français : titres officiels pris dans Wikidata, gardés sur le PC.
 // Ajoute title.french aux fiches (et à leurs fiches liées) quand les titres sont réglés en français.
+// Sans attendre : les titres déjà connus tout de suite, les autres cherchés en arrière-plan
+// puis envoyés à la fenêtre (« titles:french »), qui met les cartes à jour.
+const frPending = new Map();
+let frTimer = null, frBusy = false;
 async function withFrench(medias) {
   if (store.settings.titleLang !== 'french') return medias;
-  const objs = medias.filter(m => m && m.id && m.title && typeof m.title === 'object');
-  if (!objs.length) return medias;
-  try {
-    const r = await frtitles.lookup(store.translations, objs);
-    for (const m of objs) if (r.titles.has(m.id)) m.title.french = r.titles.get(m.id);
-    if (r.added) save('translations');
-  } catch { /* hors ligne : titres d'origine */ }
+  for (const m of medias) {
+    if (!m || !m.id || !m.title || typeof m.title !== 'object') continue;
+    const hit = store.translations['w2' + m.id];
+    if (hit && hit.fr) m.title.french = hit.fr;
+    else if (!hit) frPending.set(m.id, { id: m.id, title: { english: m.title.english, romaji: m.title.romaji } });
+  }
+  if (frPending.size) { clearTimeout(frTimer); frTimer = setTimeout(flushFrench, 200); }
   return medias;
+}
+async function flushFrench() {
+  if (frBusy) { frTimer = setTimeout(flushFrench, 1000); return; }
+  const batch = [...frPending.values()];
+  frPending.clear();
+  if (!batch.length) return;
+  frBusy = true;
+  try {
+    const r = await frtitles.lookup(store.translations, batch);
+    if (r.added) save('translations');
+    if (r.titles.size) send('titles:french', Object.fromEntries(r.titles));
+  } catch { /* hors ligne : titres d'origine, on réessaiera */ for (const m of batch) delete store.translations['w2' + m.id]; }
+  finally { frBusy = false; }
 }
 // Titre français gardé avec chaque entrée de ma liste
 async function refreshTitles() {
@@ -307,6 +324,15 @@ function registerIpc() {
         descriptionFr = r.fr;
         if (!r.cached) save('translations');
       } catch { /* hors ligne : on garde l'anglais */ }
+      // thèmes et rôles de l'équipe en français
+      try {
+        const tags = m.tags || [];
+        const staff = (m.staff && m.staff.edges) || [];
+        const r = await translate.terms(store.translations, [...tags.map(t => t.nameEn || t.name), ...staff.map(s => s.roleEn || s.role)]);
+        if (r.added) save('translations');
+        for (const t of tags) { t.nameEn = t.nameEn || t.name; t.name = r.terms.get(t.nameEn) || t.nameEn; }
+        for (const s of staff) { s.roleEn = s.roleEn || s.role; s.role = r.terms.get(s.roleEn) || s.roleEn; }
+      } catch { /* hors ligne : en anglais */ }
     }
     return { ...m, description, descriptionFr };
   }));

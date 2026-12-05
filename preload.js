@@ -41,4 +41,5 @@ contextBridge.exposeInMainWorld('api', {
   onListReplaced: fn => on('list:replaced', fn),
   onCloudState: fn => on('cloud:state', fn),
   onAniwatchSynced: fn => on('aniwatch:synced', fn),
+  onFrenchTitles: fn => on('titles:french', fn),
 });
