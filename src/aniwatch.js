@@ -20,8 +20,9 @@ const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } c
  * Une ligne par saison reliée à une fiche : { anilistId, title, watched, total, lastAt, cover }.
  * Un épisode compte s'il est marqué vu (90 % ou générique de fin dans AniWatch).
  */
-function parse(library, progress) {
+function parse(library, progress, lists) {
   const out = new Map();
+  const mylist = new Set((lists && lists.mylist) || []);
   for (const a of (library && library.animes) || []) {
     for (const s of a.seasons || []) {
       if (s.special) continue;
@@ -49,6 +50,19 @@ function parse(library, progress) {
       });
     }
   }
+  // « Ma liste » d'AniWatch : les animés pas encore commencés vont dans « À voir » (fiche de la saison 1)
+  for (const a of (library && library.animes) || []) {
+    if (!mylist.has(a.id) || !a.anilistId || out.has(+a.anilistId)) continue;
+    out.set(+a.anilistId, {
+      anilistId: +a.anilistId,
+      title: a.title || '',
+      watched: 0,
+      total: (a.meta && a.meta.episodes) || null,
+      lastAt: null,
+      cover: (a.meta && a.meta.posterUrl) || null,
+      planned: true,
+    });
+  }
   return [...out.values()];
 }
 
@@ -57,7 +71,8 @@ function read(dirs) {
   if (!dir) return { found: false, items: [] };
   const library = readJson(path.join(dir, 'library.json'));
   const progress = readJson(path.join(dir, 'progress.json')) || {};
-  return { found: !!library, dir, items: parse(library, progress) };
+  const lists = readJson(path.join(dir, 'lists.json')) || {};
+  return { found: !!library, dir, items: parse(library, progress, lists) };
 }
 
 /**
@@ -69,6 +84,11 @@ function plan(items, entries) {
   const changes = [];
   for (const it of items) {
     const e = byId.get(it.anilistId);
+    if (!e && it.planned) {
+      changes.push({ id: it.anilistId, isNew: true, title: it.title, patch: { status: 'PLANNING', progress: 0 } });
+      continue;
+    }
+    if (it.planned) continue; // déjà dans la liste AniRate : on ne touche à rien
     if (!e) {
       const done = it.total && it.watched >= it.total;
       changes.push({ id: it.anilistId, isNew: true, title: it.title, patch: { status: done ? 'COMPLETED' : 'CURRENT', progress: it.watched } });
