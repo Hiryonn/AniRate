@@ -864,7 +864,7 @@ document.addEventListener('contextmenu', ev => {
 });
 document.addEventListener('keydown', ev => {
   if (ev.key === 'Escape') { if ($('#modalRoot').innerHTML) $('#modalRoot').innerHTML = ''; else if (!$('#menu').classList.contains('hidden')) closeMenu(); else back(); }
-  if ((ev.key === 'f' && ev.ctrlKey) || (ev.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) { ev.preventDefault(); $('#searchInput').focus(); }
+  if ((ev.key === 'f' && (ev.ctrlKey || ev.metaKey)) || (ev.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) { ev.preventDefault(); $('#searchInput').focus(); }
   if (ev.key === 'BrowserBack' || (ev.altKey && ev.key === 'ArrowLeft')) back();
 });
 document.addEventListener('mouseup', ev => { if (ev.button === 3) back(); });
