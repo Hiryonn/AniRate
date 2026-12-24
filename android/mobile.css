@@ -1,0 +1,94 @@
+/* AniRate et GameRate sur téléphone (fichier identique dans les deux logiciels) */
+@media (max-width: 760px) {
+  :root { --pad: 14px; }
+  /* Barre du haut : logo, recherche, réglages. Les onglets passent en bas, sous le pouce. */
+  .topbar { gap: 10px; padding: 0 10px; height: 56px; }
+  .brand-name { display: none; }
+  .top-right { flex: 1; margin: 0; gap: 4px; min-width: 0; }
+  .search { flex: 1; width: auto; min-width: 0; height: 40px; }
+  .search input { min-width: 0; font-size: 16px; }
+  .ednid-account { padding: 0; }
+  .ednid-account > :not(.ednid-avatar) { display: none; }
+  .icon-btn { width: 42px; height: 42px; }
+  .nav { position: fixed; inset: auto 0 0 0; height: 60px; z-index: 60; gap: 0; background: var(--bg2); border-top: 1px solid var(--line); }
+  .nav-link { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 0; font-size: 11px; border-radius: 0; }
+  .nav-link:hover { background: none; }
+  .nav-link svg { width: 22px; height: 22px; }
+  .nav-link.active { background: none; box-shadow: none; color: var(--accent); }
+  .topbar { backdrop-filter: none; background: var(--bg2); }
+  .view { inset: 56px 0 60px 0; }
+  .page { padding-top: 16px; padding-bottom: 30px; }
+  .page-title { font-size: 22px; }
+  .page-sub { margin-bottom: 16px; }
+
+  .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 10px; }
+  .row-scroll { gap: 11px; margin: 0 calc(var(--pad) * -1); padding: 4px var(--pad) 10px; }
+  .row-scroll .card { width: 116px; }
+  .card-title { font-size: 12.5px; }
+  .card-badge { font-size: 11px; padding: 2px 5px; }
+  /* Pas de survol au doigt : ces boutons sont toujours là */
+  .card-add { opacity: 1; transform: none; width: 34px; height: 34px; }
+  .lrow .prog .plus, .lrow .edit { opacity: 1; }
+
+  .continue, .mini-grid, .friends, .tags-list, .overview, .two { grid-template-columns: minmax(0, 1fr); }
+  .plus { width: 44px; height: 44px; }
+  .filters { gap: 8px; }
+  .filters .field { flex: 1 1 40%; min-width: 0; }
+  .input, .select { min-width: 0; width: 100%; height: 42px; font-size: 16px; }
+
+  /* Fiche */
+  .banner { height: 170px; }
+  .head { grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: -90px; }
+  .head .poster { width: 130px; }
+  .head-info { padding-top: 0; }
+  .head-actions { max-width: none; }
+  .anime-title { font-size: 23px; }
+  .mine { gap: 12px; padding: 12px; }
+  .mine .sep { display: none; }
+  .star { width: 27px; height: 27px; }
+  .detail-body { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .detail-body > .infos, .detail-body > div:has(> .infos) { order: 2; }
+  .tabs { overflow-x: auto; }
+  .tab { flex: none; padding: 12px; }
+  .trailer { width: 100%; }
+  .view [style*="grid-template-columns"] { grid-template-columns: minmax(0, 1fr) !important; }
+  .char { grid-template-columns: minmax(0, 1fr); }
+  .char > div:last-child { border-top: 1px solid var(--line); }
+
+  /* Ma liste */
+  .list-layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .side { position: static; flex-direction: row; gap: 8px; overflow-x: auto; margin: 0 calc(var(--pad) * -1); padding: 0 var(--pad); }
+  .side-btn { flex: none; gap: 7px; background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 8px 13px; white-space: nowrap; }
+  .side-btn.active { border-color: var(--accent); }
+  .side-sep, .side-head { display: none; }
+  .lrow { grid-template-columns: 40px minmax(0, 1fr) auto 38px; gap: 10px; padding: 8px 10px; }
+  .lrow.lhead { display: none; }
+  .lrow > :nth-child(3) { grid-row: 1; grid-column: 3; }
+  .lrow > :nth-child(4) { grid-row: 1; grid-column: 4; }
+  .lrow > :nth-child(n + 5) { display: none; }
+  .lrow .prog { flex-direction: column; font-size: 12px; white-space: nowrap; }
+  .lrow .prog .plus { width: 36px; height: 30px; }
+  .hbar { grid-template-columns: 96px minmax(0, 1fr) 40px; }
+  .bars { gap: 3px; }
+  .table { display: block; overflow-x: auto; }
+
+  /* Fenêtres : elles montent du bas et prennent toute la largeur */
+  .modal-back { place-items: end stretch; }
+  .modal { width: 100%; max-height: 92%; border-radius: 18px 18px 0 0; border-width: 1px 0 0; }
+  .modal-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 14px; }
+  .modal-head { min-height: 96px; padding: 14px; }
+  .modal-foot { position: sticky; bottom: 0; background: var(--bg2); padding: 12px 14px; flex-wrap: wrap; }
+  .check { padding: 7px 0; }
+  .menu { min-width: 230px; }
+  .menu button { padding: 13px 12px; font-size: 15px; }
+  .toast { bottom: 76px; width: max-content; max-width: 92vw; }
+
+  .set { flex-wrap: wrap; gap: 12px; }
+  .set-txt { flex: 1 1 60%; }
+  .set:has(.seg) .set-txt { flex-basis: 100%; }
+  .seg { width: 100%; }
+  .seg button { flex: 1; padding: 9px 4px; display: flex; justify-content: center; }
+  .switch { width: 48px; height: 28px; border-radius: 14px; }
+  .switch::after { width: 22px; height: 22px; }
+  .switch.on::after { transform: translateX(20px); }
+}
