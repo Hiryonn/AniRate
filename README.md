@@ -19,6 +19,7 @@ Pour fabriquer le `.exe` (installateur + version portable) : `construire-exe.bat
 **Découvrir et Parcourir**
 - Accueil : *Je regarde* (avec un bouton +1 pour l'épisode suivant), tendances, saison en cours, plus populaires, mieux notés.
 - Recherche (titre romaji, anglais ou japonais) et filtres : genre, année, saison, format, diffusion, tri.
+- *Sorties* : les prochains animés, saison par saison (celle en cours et les trois suivantes), puis « Plus tard » pour ceux sans date ou plus lointains. Date de sortie, compte à rebours, studio, genres ; classement par format ou par date, filtre « Seulement ma liste », bouton pour ajouter à sa liste.
 - Clic droit ou bouton + sur une affiche : ajouter à sa liste avec un statut, sans ouvrir la fiche.
 
 **Fiche d'un animé**

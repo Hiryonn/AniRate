@@ -177,4 +177,11 @@ test('titres français (Wikidata) remis en forme', () => {
   assert.strictEqual(f.pick(undefined, {}), '');
 });
 
+test('onglet Sorties : saison en cours et suivantes', () => {
+  const { nextSeasons } = require('../src/anilist');
+  const s = d => nextSeasons(4, d).map(x => `${x.season} ${x.year}`);
+  assert.deepStrictEqual(s(new Date(2026, 11, 24)), ['WINTER 2027', 'SPRING 2027', 'SUMMER 2027', 'FALL 2027']);
+  assert.deepStrictEqual(s(new Date(2026, 9, 2)), ['FALL 2026', 'WINTER 2027', 'SPRING 2027', 'SUMMER 2027']);
+});
+
 console.log(`${n} tests OK`);

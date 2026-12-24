@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('api', {
   getState: () => call('state:get'),
   home: () => call('anilist:home'),
   browse: (filters, page) => call('anilist:browse', filters, page),
+  releases: (season, page) => call('anilist:releases', season, page),
   details: id => call('anilist:details', id),
   genres: () => call('anilist:genres'),
 

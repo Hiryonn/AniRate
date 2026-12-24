@@ -279,6 +279,7 @@ function registerIpc() {
     version: app.getVersion(),
     entries: entries(),
     settings: store.settings,
+    seasons: anilist.nextSeasons(),
     activity: store.activity.slice(0, 200),
     aniwatch: { found: !!aniwatch.findDataDir() },
     cloud: cloudState,
@@ -306,6 +307,11 @@ function registerIpc() {
       return { items, hasNext: false };
     }
     const r = await anilist.browse(f, page || 1);
+    await withCommunity(r.items);
+    return r;
+  }));
+  ipcMain.handle('anilist:releases', wrap(async (_e, f, page) => {
+    const r = await anilist.releases(f, page || 1);
     await withCommunity(r.items);
     return r;
   }));

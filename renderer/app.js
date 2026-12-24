@@ -18,6 +18,8 @@ const S = {
   history: [],
   homeData: null,
   genres: null,
+  seasons: [], // saisons de l'onglet « Sorties »
+  releases: { tab: 0, sort: 'popular', mine: false },
   listFilter: { tab: 'ALL', q: '', sort: 'updated', mode: 'table' },
   browse: { q: '', genre: '', year: '', season: '', format: '', status: '', sort: '' },
 };
@@ -119,6 +121,7 @@ function render() {
   const v = S.view;
   if (v === 'home') return renderHome();
   if (v === 'search') return renderBrowse();
+  if (v === 'releases') return renderReleases();
   if (v === 'anime') return renderAnime(S.params.id);
   if (v === 'list') return renderList();
   if (v === 'profile') return renderProfile();
@@ -208,6 +211,7 @@ async function removeEntry(id) {
 function refreshAfterChange(id) {
   if (S.view === 'anime' && S.params.id === id) renderMine();
   else if (S.view === 'search') document.querySelectorAll(`.card[data-anime="${id}"]`).forEach(el => { const m = mediaCache.get(id); if (m) el.outerHTML = card(m); });
+  else if (S.view === 'releases') { if (S.releases.mine) drawReleases(); else document.querySelectorAll(`.release[data-anime="${id}"]`).forEach(el => { const m = mediaCache.get(id); if (m) el.outerHTML = releaseCard(m); }); }
   else rerenderIfLocal();
 }
 const plusOne = id => {
@@ -374,6 +378,127 @@ async function loadResults(page) {
   grid.insertAdjacentHTML('beforeend', r.data.items.map(card).join(''));
   $('#moreBox').innerHTML = r.data.hasNext ? '<button class="btn" id="moreBtn">Plus de résultats</button>' : '';
   if (r.data.hasNext) $('#moreBtn').onclick = ev => { ev.target.disabled = true; loadResults(page + 1); };
+}
+
+/* ===================================== Sorties ===================================== */
+// Une saison par onglet, puis « Plus tard » : ce qui est annoncé sans date ou pour plus loin
+const releaseData = new Map(); // onglet -> { items, page, hasNext, at }
+const releaseTabs = () => [...S.seasons.map(s => ({ ...s, label: `${SEASON[s.season]} ${s.year}` })), { label: 'Plus tard' }];
+let releaseToken = 0;
+
+function renderReleases() {
+  const f = S.releases;
+  view().innerHTML = `<div class="page">
+    <h1 class="page-title">Prochaines sorties</h1><p class="page-sub">Les animés qui arrivent, saison par saison.</p>
+    <div class="release-tabs">${releaseTabs().map((t, i) => `<button class="${i === f.tab ? 'on' : ''}" data-rtab="${i}">${esc(t.label)}</button>`).join('')}</div>
+    <div class="release-tools">
+      <div class="seg">${[['popular', 'Par format'], ['date', 'Par date']].map(([k, l]) => `<button class="${f.sort === k ? 'on' : ''}" data-rsort="${k}">${l}</button>`).join('')}</div>
+      <label class="check"><input type="checkbox" id="releaseMine" ${f.mine ? 'checked' : ''}> Seulement ma liste</label>
+    </div>
+    <div id="releaseBox">${loading()}</div>
+  </div>`;
+  view().querySelectorAll('[data-rtab]').forEach(b => b.onclick = () => { f.tab = +b.dataset.rtab; renderReleases(); });
+  const on = $('.release-tabs .on');
+  on.parentElement.scrollLeft = on.offsetLeft - on.parentElement.offsetLeft - 14;
+  view().querySelectorAll('[data-rsort]').forEach(b => b.onclick = () => {
+    f.sort = b.dataset.rsort;
+    view().querySelectorAll('[data-rsort]').forEach(x => x.classList.toggle('on', x === b));
+    drawReleases();
+  });
+  $('#releaseMine').onchange = ev => { f.mine = ev.target.checked; drawReleases(); };
+  loadReleases();
+}
+
+// Une saison se charge en entier ; « Plus tard » par paquets, avec un bouton
+async function loadReleases(more = false) {
+  const tok = ++releaseToken;
+  const tab = S.releases.tab;
+  const later = tab === S.seasons.length;
+  let d = releaseData.get(tab);
+  if (!d || Date.now() - d.at > 30 * 60 * 1000) { d = { items: [], page: 0, hasNext: true, at: Date.now() }; releaseData.set(tab, d); }
+  if (d.page) drawReleases();
+  const goal = later ? (more || !d.page ? d.items.length + 30 : 0) : Infinity;
+  while (d.hasNext && d.items.length < goal) {
+    const r = await api.releases(later ? null : S.seasons[tab], d.page + 1);
+    if (tok !== releaseToken || S.view !== 'releases') return;
+    if (!r.ok) {
+      drawReleases();
+      const box = $('#releaseBox');
+      box.insertAdjacentHTML('beforeend', errorBox(r.error, true));
+      $('[data-retry]', box).onclick = () => { box.innerHTML = loading(); loadReleases(true); };
+      return;
+    }
+    const seen = new Set(d.items.map(m => m.id));
+    d.items.push(...remember(r.data.items).filter(m => !seen.has(m.id)));
+    d.page++;
+    d.hasNext = r.data.hasNext;
+    drawReleases();
+  }
+}
+
+const dateKey = d => (d && d.year ? d.year * 10000 + (d.month || 99) * 100 + (d.day || 99) : Infinity);
+function releaseGroups(items) {
+  const groups = new Map();
+  const put = (k, m) => { if (!groups.has(k)) groups.set(k, []); groups.get(k).push(m); };
+  if (S.releases.sort === 'date') {
+    const sorted = [...items].sort((a, b) => { const x = dateKey(a.startDate), y = dateKey(b.startDate); return x === y ? 0 : x - y; });
+    for (const m of sorted) {
+      const d = m.startDate || {};
+      const t = !d.year ? 'Date inconnue' : !d.month ? `${d.year}, mois inconnu` : fmtDate({ year: d.year, month: d.month });
+      put(t[0].toUpperCase() + t.slice(1), m);
+    }
+    return [...groups];
+  }
+  const label = { TV: 'Séries TV', TV_SHORT: 'Formats courts', MOVIE: 'Films', ONA: 'ONA (sortie en ligne)', OVA: 'OVA', SPECIAL: 'Épisodes spéciaux', MUSIC: 'Clips' };
+  for (const k of [...Object.keys(label), '']) for (const m of items) if ((label[m.format] ? m.format : '') === k) put(label[k] || 'Format inconnu', m);
+  return [...groups];
+}
+function drawReleases() {
+  const box = $('#releaseBox');
+  const d = releaseData.get(S.releases.tab);
+  if (!box || !d) return;
+  const later = S.releases.tab === S.seasons.length;
+  const items = S.releases.mine ? d.items.filter(m => S.entries.has(m.id)) : d.items;
+  const busy = d.hasNext && !later;
+  const top = view().scrollTop;
+  box.innerHTML = releaseGroups(items).map(([t, list]) => `<div class="section-title">${esc(t)}<span class="dim small">${list.length}</span></div><div class="release-grid">${list.map(releaseCard).join('')}</div>`).join('')
+    + (!items.length && !busy ? `<div class="empty"><h2>Rien ici</h2>${S.releases.mine ? 'Aucun animé de ta liste parmi ces sorties.' : 'Aucune sortie annoncée pour le moment.'}</div>` : '')
+    + (busy ? loading() : '')
+    + (d.hasNext && later ? '<div style="text-align:center;margin-top:26px"><button class="btn" id="releaseMore">Plus de sorties</button></div>' : '');
+  view().scrollTop = top;
+  const b = $('#releaseMore');
+  if (b) b.onclick = () => { b.disabled = true; loadReleases(true); };
+}
+
+// « Épisode 1 dans 11 j » quand l'heure est connue, sinon le nombre de jours avant la date annoncée
+function countdown(m) {
+  const n = m.nextAiringEpisode;
+  if (n) {
+    const min = Math.max(0, Math.round((n.airingAt * 1000 - Date.now()) / 60000));
+    return `Ép. ${n.episode} ${min >= 2880 ? `dans ${Math.floor(min / 1440)} j` : min >= 60 ? `dans ${Math.floor(min / 60)} h` : min ? `dans ${min} min` : 'maintenant'}`;
+  }
+  if (m.status !== 'NOT_YET_RELEASED') return MSTATUS[m.status] || '';
+  const d = m.startDate;
+  if (!d || !d.day) return '';
+  const now = new Date();
+  const days = Math.round((Date.UTC(d.year, d.month - 1, d.day) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+  return days > 1 ? `Dans ${days} j` : days === 1 ? 'Demain' : days === 0 ? "Aujourd'hui" : '';
+}
+function releaseCard(m) {
+  const e = S.entries.get(m.id);
+  const studio = m.studios && m.studios.nodes && m.studios.nodes[0] && m.studios.nodes[0].name;
+  const count = countdown(m);
+  return `<div class="release" data-anime="${m.id}">
+    <div class="release-img" style="${cssUrl(coverOf(m))}"></div>
+    <div class="release-body">
+      <div class="mini-title">${esc(titleOf(m))}</div>
+      <div class="release-date">${esc(fmtDate(m.startDate) || 'Date inconnue')}</div>
+      ${count ? `<div class="release-count">${esc(count)}</div>` : ''}
+      <div class="mini-sub">${esc([studio, FORMAT[m.format], m.episodes > 1 ? `${m.episodes} épisodes` : ''].filter(Boolean).join(' · '))}</div>
+      <div class="mini-sub release-genres">${esc((m.genres || []).slice(0, 3).map(genreFr).join(', '))}</div>
+      <button class="btn small" data-quick="${m.id}">${e ? `<span class="dot st-${e.status}"></span>${esc(AL.STATUS_LABEL[e.status])}` : `${ICON.plus} Ajouter`}</button>
+    </div>
+  </div>`;
 }
 
 /* ===================================== Fiche ===================================== */
@@ -891,6 +1016,7 @@ function setCloudDot() {
   const st = await api.getState();
   S.version = st.version;
   S.settings = st.settings;
+  S.seasons = st.seasons;
   S.activity = st.activity;
   S.aniwatch = st.aniwatch;
   S.cloud = st.cloud;

@@ -149,6 +149,29 @@ function currentSeason(date = new Date()) {
   return { season: ['WINTER', 'WINTER', 'SPRING', 'SPRING', 'SPRING', 'SUMMER', 'SUMMER', 'SUMMER', 'FALL', 'FALL', 'FALL', 'WINTER'][m], year: m === 11 ? date.getFullYear() + 1 : date.getFullYear() };
 }
 
+// Onglet « Sorties » : la saison en cours et les suivantes
+function nextSeasons(n = 4, date = new Date()) {
+  const order = ['WINTER', 'SPRING', 'SUMMER', 'FALL'];
+  const out = [currentSeason(date)];
+  while (out.length < n) {
+    const p = out[out.length - 1];
+    const i = (order.indexOf(p.season) + 1) % 4;
+    out.push({ season: order[i], year: i ? p.year : p.year + 1 });
+  }
+  return out;
+}
+const inSeasons = (m, list) => list.some(s => s.season === m.season && s.year === m.seasonYear);
+
+// Une page des sorties d'une saison, ou de « plus tard » (sans saison) : annoncés hors des saisons affichées
+async function releases(f, page = 1) {
+  const later = !(f && f.season);
+  const q = `query ($page: Int${later ? '' : ', $season: MediaSeason, $year: Int'}) { Page(page: $page, perPage: 50) { pageInfo { hasNextPage }
+    media(type: ANIME, isAdult: false, sort: [POPULARITY_DESC, ID], ${later ? 'status: NOT_YET_RELEASED' : 'season: $season, seasonYear: $year, status_not: CANCELLED'}) { ${CARD} } } }`;
+  const d = await gql(q, later ? { page } : { page, season: f.season, year: +f.year });
+  const shown = nextSeasons();
+  return { items: later ? d.Page.media.filter(m => !inSeasons(m, shown)) : d.Page.media, hasNext: d.Page.pageInfo.hasNextPage };
+}
+
 // Accueil : quatre rangées en une seule requête
 async function home() {
   const { season, year } = currentSeason();
@@ -196,4 +219,4 @@ function slim(m) {
   };
 }
 
-module.exports = { setFetch, gql, details, cards, browse, home, genres, slim, cleanDescription, currentSeason, SORTS };
+module.exports = { setFetch, gql, details, cards, browse, home, genres, slim, cleanDescription, currentSeason, nextSeasons, releases, SORTS };

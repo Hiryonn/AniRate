@@ -149,6 +149,26 @@ textarea.input { height: auto; padding: 9px 11px; resize: vertical; min-height: 
 .spin { width: 32px; height: 32px; border-radius: 50%; border: 3px solid var(--panel3); border-top-color: var(--accent); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* ------------------------------------ Sorties ------------------------------------ */
+.release-tabs { display: flex; gap: 8px; overflow-x: auto; margin-bottom: 14px; }
+.release-tabs button { flex: none; padding: 9px 15px; border-radius: 20px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); font-weight: 700; white-space: nowrap; }
+.release-tabs button:hover { color: var(--text); }
+.release-tabs button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.release-tools { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+.release-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }
+.release { display: flex; min-height: 190px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; cursor: pointer; }
+.release:hover { border-color: var(--accent); }
+.release-img { width: 128px; flex: none; background: var(--panel2) center/cover no-repeat; }
+.release-body { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px; }
+.release .mini-title { font-size: 14px; font-weight: 700; }
+.release .mini-sub { margin-top: 0; }
+.release-date::first-letter { text-transform: uppercase; }
+.release-date { color: var(--muted); font-size: 13px; }
+.release-count { color: var(--accent); font-size: 13px; font-weight: 700; }
+.release .btn { margin-top: auto; }
+.release .btn .i { width: 15px; height: 15px; }
+.release .dot { width: 9px; height: 9px; border-radius: 50%; }
+
 /* ------------------------------------ Fiche animé ------------------------------------ */
 .banner { height: 300px; background: linear-gradient(135deg, var(--panel2), var(--accent-soft)) center/cover no-repeat; position: relative; }
 .banner::after { content: ''; position: absolute; inset: 0; background: linear-gradient(0deg, var(--bg) 0%, rgba(0,0,0,0) 70%); }
