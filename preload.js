@@ -20,10 +20,11 @@ contextBridge.exposeInMainWorld('ednid', {
 
 contextBridge.exposeInMainWorld('api', {
   getState: () => call('state:get'),
-  home: () => call('anilist:home'),
+  home: kind => call('anilist:home', kind),
   browse: (filters, page) => call('anilist:browse', filters, page),
   releases: (season, page) => call('anilist:releases', season, page),
-  details: id => call('anilist:details', id),
+  newManga: page => call('anilist:new-manga', page),
+  details: (id, kind) => call('anilist:details', id, kind),
   genres: () => call('anilist:genres'),
 
   saveEntry: (id, patch, media) => call('entry:save', id, patch, media || null),
@@ -32,9 +33,10 @@ contextBridge.exposeInMainWorld('api', {
 
   aniwatchSync: apply => call('aniwatch:sync', apply),
   cloudSync: () => call('cloud:sync'),
-  friends: id => call('friends:get', id),
-  friendsList: () => call('friends:list'),
-  friendProfile: userId => call('friends:profile', userId),
+  friends: (id, kind) => call('friends:get', id, kind),
+  friendsList: kind => call('friends:list', kind),
+  friendProfile: (userId, kind) => call('friends:profile', userId, kind),
+  mangaInfo: (ids, force) => call('manga:info', ids, !!force),
   refreshMedia: () => call('media:refresh'),
   exportData: () => call('data:export'),
   importData: () => call('data:import'),
@@ -42,6 +44,7 @@ contextBridge.exposeInMainWorld('api', {
   accountChanged: () => ipcRenderer.send('account:changed'),
 
   onListReplaced: fn => on('list:replaced', fn),
+  onMangaInfo: fn => on('manga:info', fn),
   onCloudState: fn => on('cloud:state', fn),
   onAniwatchSynced: fn => on('aniwatch:synced', fn),
   onFrenchTitles: fn => on('titles:french', fn),

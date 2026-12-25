@@ -7,7 +7,10 @@
 let fetchImpl = (...a) => fetch(...a);
 function setFetch(f) { if (f) fetchImpl = f; }
 
-const TABLE = 'anirate_entries';
+// Deux tables séparées : AniQuizz, AniDeck et AniWatch lisent celle des animés, les mangas ne s'y mélangent pas
+const TABLES = { ANIME: 'anirate_entries', MANGA: 'anirate_manga_entries' };
+const RPC = { ANIME: 'anirate', MANGA: 'anirate_manga' };
+const tableOf = kind => TABLES[kind] || TABLES.ANIME;
 
 function headers(acc, extra = {}) {
   return {
@@ -52,14 +55,17 @@ function toRow(e) {
     favourite: !!e.favourite,
     title: String(m.title || '').slice(0, 300),
     cover: String(m.cover || '').slice(0, 500),
-    episodes: m.episodes || null,
+    ...(m.type === 'MANGA'
+      ? { volumes_read: e.volumes || 0, chapters: m.chapters || null, volumes: m.volumes || null }
+      : { episodes: m.episodes || null }),
     started_at: e.startedAt || null,
     completed_at: e.completedAt || null,
     updated_at: new Date(e.updatedAt || Date.now()).toISOString(),
   };
 }
 
-function fromRow(r) {
+function fromRow(r, kind) {
+  const manga = kind === 'MANGA';
   return {
     id: r.media_id,
     status: r.status,
@@ -70,38 +76,39 @@ function fromRow(r) {
     startedAt: r.started_at || null,
     completedAt: r.completed_at || null,
     updatedAt: Date.parse(r.updated_at) || 0,
-    media: { title: r.title || '', cover: r.cover || '', episodes: r.episodes || null },
+    ...(manga ? { volumes: r.volumes_read || 0 } : null),
+    media: { title: r.title || '', cover: r.cover || '', ...(manga ? { type: 'MANGA', chapters: r.chapters || null, volumes: r.volumes || null } : { episodes: r.episodes || null }) },
   };
 }
 
 const NO_ACCOUNT = { ok: false, reason: 'no-account' };
 
-async function push(acc, entries) {
+async function push(acc, entries, kind) {
   if (!usable(acc)) return NO_ACCOUNT;
   const rows = entries.filter(e => e && e.id && e.status).map(e => ({ user_id: acc.user.id, ...toRow(e) }));
   if (!rows.length) return { ok: true };
   for (let i = 0; i < rows.length; i += 200) {
-    const r = await call(acc, 'POST', `${TABLE}?on_conflict=user_id,media_id`, rows.slice(i, i + 200), { Prefer: 'resolution=merge-duplicates,return=minimal' });
+    const r = await call(acc, 'POST', `${tableOf(kind)}?on_conflict=user_id,media_id`, rows.slice(i, i + 200), { Prefer: 'resolution=merge-duplicates,return=minimal' });
     if (!r.ok) return r;
   }
   return { ok: true };
 }
 
-async function remove(acc, mediaId) {
+async function remove(acc, mediaId, kind) {
   if (!usable(acc)) return NO_ACCOUNT;
-  return call(acc, 'DELETE', `${TABLE}?user_id=eq.${encodeURIComponent(acc.user.id)}&media_id=eq.${+mediaId}`, null, { Prefer: 'return=minimal' });
+  return call(acc, 'DELETE', `${tableOf(kind)}?user_id=eq.${encodeURIComponent(acc.user.id)}&media_id=eq.${+mediaId}`, null, { Prefer: 'return=minimal' });
 }
 
-async function pull(acc) {
+async function pull(acc, kind) {
   if (!usable(acc)) return NO_ACCOUNT;
-  const r = await call(acc, 'GET', `${TABLE}?select=*&user_id=eq.${encodeURIComponent(acc.user.id)}&limit=5000`);
-  return r.ok ? { ok: true, rows: (r.data || []).map(fromRow) } : r;
+  const r = await call(acc, 'GET', `${tableOf(kind)}?select=*&user_id=eq.${encodeURIComponent(acc.user.id)}&limit=5000`);
+  return r.ok ? { ok: true, rows: (r.data || []).map(x => fromRow(x, kind)) } : r;
 }
 
 // Notes des amis sur un animé (la sécurité de la table ne renvoie que les miennes et celles de mes amis)
-async function friends(acc, mediaId) {
+async function friends(acc, mediaId, kind) {
   if (!usable(acc)) return NO_ACCOUNT;
-  const r = await call(acc, 'GET', `${TABLE}?select=status,score,progress,favourite,updated_at,user_id,profiles(username,display_name,avatar_url)&media_id=eq.${+mediaId}&user_id=neq.${encodeURIComponent(acc.user.id)}&order=updated_at.desc&limit=50`);
+  const r = await call(acc, 'GET', `${tableOf(kind)}?select=status,score,progress,favourite,updated_at,user_id,profiles(username,display_name,avatar_url)&media_id=eq.${+mediaId}&user_id=neq.${encodeURIComponent(acc.user.id)}&order=updated_at.desc&limit=50`);
   if (!r.ok) return r;
   return {
     ok: true,
@@ -117,9 +124,9 @@ async function friends(acc, mediaId) {
 /* ------------------------------ Profils des amis ------------------------------
  * La sécurité de la table ne renvoie que ma liste et celles de mes amis : les autres
  * user_id visibles sont donc forcément des amis qui utilisent AniRate. */
-async function friendsList(acc) {
+async function friendsList(acc, kind) {
   if (!usable(acc)) return NO_ACCOUNT;
-  const r = await call(acc, 'GET', `${TABLE}?select=user_id,status&user_id=neq.${encodeURIComponent(acc.user.id)}&limit=20000`);
+  const r = await call(acc, 'GET', `${tableOf(kind)}?select=user_id,status&user_id=neq.${encodeURIComponent(acc.user.id)}&limit=20000`);
   if (!r.ok) return r;
   const by = new Map();
   for (const x of r.data || []) {
@@ -141,28 +148,28 @@ async function friendsList(acc) {
   };
 }
 
-async function friendEntries(acc, userId) {
+async function friendEntries(acc, userId, kind) {
   if (!usable(acc)) return NO_ACCOUNT;
   const id = encodeURIComponent(String(userId || ''));
   const [r, p] = await Promise.all([
-    call(acc, 'GET', `${TABLE}?select=*&user_id=eq.${id}&limit=5000`),
+    call(acc, 'GET', `${tableOf(kind)}?select=*&user_id=eq.${id}&limit=5000`),
     call(acc, 'GET', `profiles?select=id,username,display_name,avatar_url&id=eq.${id}`),
   ]);
   if (!r.ok) return r;
   const x = (p.ok && p.data && p.data[0]) || {};
-  return { ok: true, name: x.display_name || x.username || 'Ami', avatar: x.avatar_url || '', rows: (r.data || []).map(fromRow) };
+  return { ok: true, name: x.display_name || x.username || 'Ami', avatar: x.avatar_url || '', rows: (r.data || []).map(y => fromRow(y, kind)) };
 }
 
 /* ----------------------- Notes de la communauté AniRate -----------------------
  * Seulement les utilisateurs d'AniRate (comptes Ednid) : moyenne, nombre de votes,
  * répartition des notes et des statuts. Fonctions SQL anirate_community / anirate_top
  * (anonymes : aucun nom ni identifiant ne sort). */
-async function community(acc, ids) {
+async function community(acc, ids, kind) {
   if (!usable(acc)) return NO_ACCOUNT;
   const list = [...new Set(ids.map(Number).filter(n => n > 0))];
   const out = new Map();
   for (let i = 0; i < list.length; i += 200) {
-    const r = await call(acc, 'POST', 'rpc/anirate_community', { ids: list.slice(i, i + 200) });
+    const r = await call(acc, 'POST', `rpc/${RPC[kind] || RPC.ANIME}_community`, { ids: list.slice(i, i + 200) });
     if (!r.ok) return r;
     for (const x of r.data || []) {
       out.set(x.media_id, {
@@ -174,9 +181,9 @@ async function community(acc, ids) {
   return { ok: true, stats: out };
 }
 
-async function top(acc, n = 30) {
+async function top(acc, n = 30, kind = 'ANIME') {
   if (!usable(acc)) return NO_ACCOUNT;
-  const r = await call(acc, 'POST', 'rpc/anirate_top', { n });
+  const r = await call(acc, 'POST', `rpc/${RPC[kind] || RPC.ANIME}_top`, { n });
   return r.ok ? { ok: true, rows: (r.data || []).map(x => ({ id: x.media_id, mean: +x.mean, scored: x.scored })) } : r;
 }
 

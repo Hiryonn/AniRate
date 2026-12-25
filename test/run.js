@@ -184,4 +184,72 @@ test('onglet Sorties : saison en cours et suivantes', () => {
   assert.deepStrictEqual(s(new Date(2026, 9, 2)), ['FALL 2026', 'WINTER 2027', 'SPRING 2027', 'SUMMER 2027']);
 });
 
+// ------------------------------------- Mangas -------------------------------------
+const mangas = require('../src/mangas');
+const manga = (o = {}) => ({ type: 'MANGA', title: 'Dandadan', romaji: 'Dandadan', chapters: null, volumes: null, status: 'RELEASING', format: 'MANGA', genres: ['Action'], ...o });
+test('manga : chapitres, tomes et fin automatique', () => {
+  let e = L.applyUpdate(null, { id: 7, progress: 3, volumes: 1 }, manga(), NOW);
+  assert.strictEqual(e.status, 'CURRENT'); assert.strictEqual(e.progress, 3); assert.strictEqual(e.volumes, 1);
+  e = L.applyUpdate(e, { progress: 256 }, null, NOW);
+  assert.strictEqual(e.status, 'CURRENT', 'série en cours : jamais terminée toute seule');
+  e = L.applyUpdate(e, { progress: 300 }, manga({ chapters: 300, volumes: 28 }), NOW);
+  assert.strictEqual(e.status, 'COMPLETED'); assert.strictEqual(e.volumes, 28);
+});
+test('manga : journal et stats', () => {
+  const a = L.applyUpdate(null, { id: 7, status: 'CURRENT', progress: 2 }, manga(), NOW);
+  assert.strictEqual(L.describe(a, L.applyUpdate(a, { progress: 5 }, null, NOW)), 'A lu les chapitres 3 à 5 de Dandadan');
+  assert.strictEqual(L.describe(a, L.applyUpdate(a, { volumes: 1 }, null, NOW)), 'A lu le tome 1 de Dandadan');
+  assert.strictEqual(L.describe(null, L.applyUpdate(null, { id: 7 }, manga(), NOW)), 'Prévoit de lire Dandadan');
+  const s = L.stats([L.applyUpdate(a, { volumes: 4 }, null, NOW)], NOW);
+  assert.deepStrictEqual([s.episodes, s.volumes, s.minutes, s.genres[0].episodes], [2, 4, 0, 2]);
+});
+test('manga : aller-retour en ligne, sans toucher aux lignes des animés', () => {
+  const e = L.applyUpdate(null, { id: 7, status: 'CURRENT', progress: 9, volumes: 2, score: 80 }, manga(), NOW);
+  const row = cloud.toRow(e);
+  assert.ok(!('episodes' in row)); assert.strictEqual(row.volumes_read, 2);
+  const back = cloud.fromRow({ ...row, media_id: 7 }, 'MANGA');
+  assert.deepStrictEqual([L.kindOf(back), back.progress, back.volumes, back.score], ['MANGA', 9, 2, 80]);
+  assert.ok(!('volumes_read' in cloud.toRow({ id: 1, status: 'CURRENT', media: media() })));
+});
+test('manga : numéros et dates des chapitres', () => {
+  assert.deepStrictEqual(['1201-1202', '12.5', 'Oneshot', null].map(mangas.chapterNumber), [1202, 12, null, null]);
+  assert.deepStrictEqual(mangas.firstDates([
+    { chapter: '10', release_date: '2026-12-03' }, { chapter: '10', release_date: '2026-12-01' }, { chapter: '9', release_date: '2026-11-24' },
+    { chapter: '999', release_date: '2026-12-02' }, { chapter: '8', release_date: '0000-00-00' }], 10), [[10, '2026-12-01'], [9, '2026-11-24']]);
+});
+test('manga : estimation seulement si le rythme est régulier', () => {
+  const at = gaps => { let t = Date.UTC(2026, 11, 1); return gaps.map((g, i) => { const d = [50 - i, new Date(t).toISOString().slice(0, 10)]; t -= g * 86400000; return d; }); };
+  assert.deepStrictEqual(mangas.rhythm(at([7, 7, 7, 7, 14, 7, 7, 7]), NOW), { label: 'chaque semaine', next: '2026-12-08', quiet: false });
+  assert.strictEqual(mangas.rhythm(at([7, 21, 14, 7, 28, 7, 14, 7]), NOW).next, null, 'irrégulier : aucune date');
+  assert.strictEqual(mangas.rhythm(at([7, 7, 7, 7, 7, 7]), Date.UTC(2026, 11, 20, 12)).next, null, 'date dépassée : on ne la montre plus');
+  assert.strictEqual(mangas.rhythm(at([7, 7, 7, 7, 7, 7]), Date.UTC(2027, 3, 1, 12)).quiet, true);
+  assert.strictEqual(mangas.rhythm(at([7, 7]), NOW), null);
+});
+test('manga : tomes français de la bonne série', () => {
+  const b = (title, date, x = {}) => ({ id: 1, title, sub: '', date, publisher: 'Glénat', collection: '', ...x });
+  const pick = (books, m) => mangas.pickVolumes(books, m).map(v => [v.num, v.date, v.special]);
+  assert.deepStrictEqual(pick([
+    b('One Piece - Édition originale - Tome 114', '02/12/2026'), b('One Piece - Édition originale - Tome 113 Coffre au trésor', '23/09/2026'),
+    b('One Piece - Édition originale - Tome 113', '23/09/2026'), b('One Piece - Calendrier 2027', '07/10/2026'),
+    b('One Piece Vivre Card - Saison 01 - Tome 11', '10/09/2026'), b('One Piece Party - Tome 7', '01/09/2026')], { romaji: 'ONE PIECE', format: 'MANGA' }),
+  [[113, '2026-09-23', false], [114, '2026-12-02', false]]);
+  assert.deepStrictEqual(pick([b("L'Atelier des Sorciers T16", '12/11/2026'), b("L'Atelier des Sorciers T06 Edition Grimoire", '12/11/2026')], { french: "L'Atelier des sorciers", format: 'MANGA' }),
+    [[6, '2026-11-12', true], [16, '2026-11-12', false]]);
+  assert.deepStrictEqual(pick([b('Spy x Family - Tome 17', '12/11/2026')], { romaji: 'SPY×FAMILY', format: 'MANGA' }), [[17, '2026-11-12', false]]);
+});
+test('manga : réponse de la BnF hors recherche refusée', () => {
+  const page = o => `<script>var session = ${JSON.stringify({ NouveautesEditeursUserSession: { lastSearch: o } })};</script>`;
+  const livresToDetail = { livreModel: [{ idDeclarationDlEditeur: 5, titre: 'Dandadan "T25" }', datePrevuePublication: '20/01/2027', nomEditeur: 'Crunchyroll' }] };
+  assert.strictEqual(mangas.readBnf(page({ searchAction: 'RESULTATS', filters: { FULL_TEXT: 'Dandadan' }, livresToDetail }), 'Dandadan')[0].id, 5);
+  assert.strictEqual(mangas.readBnf(page({ searchAction: 'NONE', filters: { FULL_TEXT: 'Dandadan' }, livresToDetail }), 'Dandadan'), null);
+  assert.strictEqual(mangas.readBnf('<html>maintenance</html>', 'Dandadan'), null);
+});
+test('manga : bonne série chez MangaUpdates', () => {
+  const r = (series_id, title, type, year) => ({ hit_title: title, record: { series_id, title, type, year } });
+  const list = [r(1, 'Solo Leveling (Novel)', 'Novel', '2016'), r(2, 'Solo Leveling: Ragnarok', 'Manhwa', '2024'), r(3, 'Solo Leveling', 'Manhwa', '2018')];
+  assert.strictEqual(mangas.pickSeries(list, { english: 'Solo Leveling', format: 'MANGA', year: 2018 }), 3);
+  assert.strictEqual(mangas.pickSeries(list, { english: 'Solo Leveling', format: 'NOVEL', year: 2016 }), 1);
+  assert.strictEqual(mangas.pickSeries(list, { english: 'Solo', format: 'MANGA' }), null);
+});
+
 console.log(`${n} tests OK`);

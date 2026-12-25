@@ -1,4 +1,4 @@
-// Fiches d'animés : API GraphQL publique d'AniList (gratuite pour un usage non commercial,
+// Fiches d'animés et de mangas : API GraphQL publique d'AniList (gratuite pour un usage non commercial,
 // 90 requêtes par minute au plus, parfois 30 quand leur serveur est chargé).
 // https://docs.anilist.co/guide/terms-of-use
 'use strict';
@@ -75,7 +75,7 @@ async function gql(query, variables = {}, tries = 3) {
 
 /* ------------------------------------ Champs ------------------------------------ */
 const CARD = `
-  id idMal isAdult format status episodes duration season seasonYear genres
+  id type chapters volumes countryOfOrigin idMal isAdult format status episodes duration season seasonYear genres
   startDate { year month day }
   title { romaji english native userPreferred }
   coverImage { extraLarge large color }
@@ -102,18 +102,23 @@ const DETAIL = `
   }
 `;
 
+// Un manga a en plus son auteur, et les sites où le lire légalement
+const AUTHOR = 'authors: staff(perPage: 4, sort: [RELEVANCE, ID]) { edges { role node { name { full } } } }';
+const cardOf = kind => (kind === 'MANGA' ? `${CARD} ${AUTHOR}` : CARD);
+const typeOf = kind => (kind === 'MANGA' ? 'MANGA' : 'ANIME');
+
 /* ------------------------------------ Requêtes ------------------------------------ */
-async function details(id) {
-  const d = await gql(`query ($id: Int) { Media(id: $id, type: ANIME) { ${DETAIL} } }`, { id: +id });
+async function details(id, kind) {
+  const d = await gql(`query ($id: Int) { Media(id: $id, type: ${typeOf(kind)}) { ${DETAIL} ${kind === 'MANGA' ? `${AUTHOR} externalLinks { site url language type }` : ''} } }`, { id: +id });
   return d.Media;
 }
 
 // Plusieurs fiches légères d'un coup (liste importée, cache des stats)
-async function cards(ids) {
+async function cards(ids, kind) {
   const out = [];
   const list = [...new Set(ids.map(Number).filter(Boolean))];
   for (let i = 0; i < list.length; i += 50) {
-    const d = await gql(`query ($ids: [Int]) { Page(perPage: 50) { media(id_in: $ids, type: ANIME) { ${CARD} } } }`, { ids: list.slice(i, i + 50) });
+    const d = await gql(`query ($ids: [Int]) { Page(perPage: 50) { media(id_in: $ids, type: ${typeOf(kind)}) { ${cardOf(kind)} } } }`, { ids: list.slice(i, i + 50) });
     out.push(...d.Page.media);
   }
   return out;
@@ -124,10 +129,11 @@ const SORTS = {
   title: 'TITLE_ROMAJI', match: 'SEARCH_MATCH',
 };
 
-// Recherche et parcours : texte, genre, année, saison, format, tri
+// Recherche et parcours : texte, genre, année, saison (animés), pays (mangas), format, tri
 async function browse(f = {}, page = 1, perPage = 30) {
   const vars = { page, perPage, sort: [SORTS[f.sort] || (f.q ? 'SEARCH_MATCH' : 'POPULARITY_DESC')] };
-  const args = ['type: ANIME', 'isAdult: false', 'sort: $sort'];
+  const manga = f.kind === 'MANGA';
+  const args = [`type: ${typeOf(f.kind)}`, 'isAdult: false', 'sort: $sort'];
   const decl = ['$page: Int', '$perPage: Int', '$sort: [MediaSort]'];
   const add = (name, type, value, arg = `${name}: $${name}`) => {
     if (value === undefined || value === null || value === '') return;
@@ -135,11 +141,16 @@ async function browse(f = {}, page = 1, perPage = 30) {
   };
   add('search', 'String', f.q ? String(f.q).slice(0, 100) : '');
   add('genre', 'String', f.genre || '');
-  add('seasonYear', 'Int', f.year ? +f.year : null);
-  add('season', 'MediaSeason', f.season || '');
+  if (manga && f.year) { // AniList ne donne pas d'année de saison aux mangas
+    add('from', 'FuzzyDateInt', +f.year * 10000 - 1, 'startDate_greater: $from');
+    add('to', 'FuzzyDateInt', (+f.year + 1) * 10000, 'startDate_lesser: $to');
+  }
+  if (!manga) add('seasonYear', 'Int', f.year ? +f.year : null);
+  if (!manga) add('season', 'MediaSeason', f.season || '');
+  if (manga) add('country', 'CountryCode', f.country || '', 'countryOfOrigin: $country');
   add('format', 'MediaFormat', f.format || '');
   add('status', 'MediaStatus', f.status || '');
-  const q = `query (${decl.join(', ')}) { Page(page: $page, perPage: $perPage) { pageInfo { hasNextPage } media(${args.join(', ')}) { ${CARD} } } }`;
+  const q = `query (${decl.join(', ')}) { Page(page: $page, perPage: $perPage) { pageInfo { hasNextPage } media(${args.join(', ')}) { ${cardOf(f.kind)} } } }`;
   const d = await gql(q, vars);
   return { items: d.Page.media, hasNext: d.Page.pageInfo.hasNextPage };
 }
@@ -172,6 +183,28 @@ async function releases(f, page = 1) {
   return { items: later ? d.Page.media.filter(m => !inSeasons(m, shown)) : d.Page.media, hasNext: d.Page.pageInfo.hasNextPage };
 }
 
+const fuzzy = d => d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); return fuzzy(d); };
+
+// Mangas annoncés (pas encore commencés) et séries commencées ces deux derniers mois
+async function newManga(page = 1) {
+  const q = `query ($page: Int, $from: FuzzyDateInt) {
+    soon: Page(page: $page, perPage: 50) { pageInfo { hasNextPage } media(type: MANGA, isAdult: false, status: NOT_YET_RELEASED, sort: [POPULARITY_DESC, ID]) { ${cardOf('MANGA')} } }
+    ${page === 1 ? `recent: Page(perPage: 30) { media(type: MANGA, isAdult: false, status: RELEASING, startDate_greater: $from, sort: [POPULARITY_DESC, ID]) { ${cardOf('MANGA')} } }` : ''} }`;
+  const d = await gql(q, { page, from: daysAgo(61) });
+  return { items: [...d.soon.media, ...((d.recent && d.recent.media) || [])], hasNext: d.soon.pageInfo.hasNextPage };
+}
+
+async function homeManga() {
+  const c = cardOf('MANGA');
+  const d = await gql(`query ($from: FuzzyDateInt) {
+    trending: Page(perPage: 16) { media(type: MANGA, isAdult: false, sort: TRENDING_DESC) { ${c} } }
+    fresh: Page(perPage: 16) { media(type: MANGA, isAdult: false, startDate_greater: $from, sort: POPULARITY_DESC) { ${c} } }
+    popular: Page(perPage: 16) { media(type: MANGA, isAdult: false, sort: POPULARITY_DESC) { ${c} } }
+  }`, { from: daysAgo(365) });
+  return { trending: d.trending.media, season_: d.fresh.media, popular: d.popular.media, top: [] };
+}
+
 // Accueil : quatre rangées en une seule requête
 async function home() {
   const { season, year } = currentSeason();
@@ -198,11 +231,20 @@ function cleanDescription(d) {
     .replace(/\n{3,}/g, '\n\n').replace(/\(Source:[^)]*\)\s*$/i, '').trim();
 }
 
+// Auteur d'un manga : scénario et dessin d'abord, jamais les assistants ou traducteurs
+function authorOf(m) {
+  const edges = (m && m.authors && m.authors.edges) || [];
+  const names = edges.filter(x => /^(story|art|original (creator|story))/i.test(x.role || '')).map(x => x.node && x.node.name && x.node.name.full).filter(Boolean);
+  return [...new Set(names)].slice(0, 2).join(', ');
+}
+
 // Ce qu'on garde avec chaque entrée de la liste : de quoi l'afficher et calculer les stats hors ligne
 function slim(m) {
   if (!m) return null;
   const t = m.title || {};
+  const manga = m.type === 'MANGA' ? { type: 'MANGA', chapters: m.chapters || null, volumes: m.volumes || null, country: m.countryOfOrigin || '', author: authorOf(m) } : null;
   return {
+    ...manga,
     title: t.userPreferred || t.romaji || t.english || '',
     romaji: t.romaji || '', english: t.english || '', native: t.native || '',
     french: t.french || '',
@@ -219,4 +261,4 @@ function slim(m) {
   };
 }
 
-module.exports = { setFetch, gql, details, cards, browse, home, genres, slim, cleanDescription, currentSeason, nextSeasons, releases, SORTS };
+module.exports = { setFetch, gql, details, cards, browse, home, genres, slim, authorOf, newManga, homeManga, cleanDescription, currentSeason, nextSeasons, releases, SORTS };

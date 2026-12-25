@@ -99,3 +99,11 @@
   .switch::after { width: 22px; height: 22px; }
   .switch.on::after { transform: translateX(20px); }
 }
+/* Animés / Mangas (AniRate seulement) */
+@media (max-width: 760px) {
+  .kind-switch { width: auto; }
+  .kind-switch button { flex: none; padding: 9px 8px; font-size: 12.5px; }
+  .brand:has(+ .kind-switch) { display: none; }
+  .lrow { grid-template-columns: 40px minmax(0, 1fr) auto minmax(38px, auto); }
+  .lrow .prog { text-align: center; }
+}

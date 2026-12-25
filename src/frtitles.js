@@ -96,7 +96,7 @@ async function byName(list) {
  * medias = fiches AniList ({ id, title }) ; cache['w2' + id] = { fr, at }.
  * Renvoie { titles: Map id -> titre franÃ§ais, added }.
  */
-async function lookup(cache, medias, now = Date.now()) {
+async function lookup(cache, medias, now = Date.now(), kind = 'ANIME') {
   const titles = new Map();
   const todo = [];
   for (const m of medias) {
@@ -107,7 +107,7 @@ async function lookup(cache, medias, now = Date.now()) {
   }
   for (let i = 0; i < todo.length; i += 80) {
     const part = todo.slice(i, i + 80);
-    const q = `SELECT ?id ?fr ?series WHERE { VALUES ?id { ${part.map(m => `"${+m.id}"`).join(' ')} } ?item wdt:P8729 ?id .
+    const q = `SELECT ?id ?fr ?series WHERE { VALUES ?id { ${part.map(m => `"${+m.id}"`).join(' ')} } ?item wdt:${kind === 'MANGA' ? 'P8731' : 'P8729'} ?id .
       OPTIONAL { ?item rdfs:label ?fr FILTER(lang(?fr) = "fr") }
       OPTIONAL { ?item wdt:P179 ?s . ?s rdfs:label ?series FILTER(lang(?series) = "fr") } }`;
     const rows = new Map();
