@@ -78,16 +78,19 @@ async function byName(list) {
   for (const x of list) for (const c of x.cands) { names.add(c.name); names.add(titleCase(c.name)); }
   if (!names.size) return new Map();
   const lit = s => JSON.stringify(s) + '@en';
-  const q = `SELECT ?en ?fr WHERE { VALUES ?en { ${[...names].slice(0, 300).map(lit).join(' ')} }
-    ?item rdfs:label|skos:altLabel ?en . ?item wdt:P31 ?type .
-    VALUES ?type { wd:Q63952888 wd:Q21198342 wd:Q196600 wd:Q747381 wd:Q1107 wd:Q100269041 wd:Q8274 }
-    ?item rdfs:label ?fr FILTER(lang(?fr) = "fr") }`;
   const best = new Map(); // nom en minuscules -> titre franÃ§ais le plus court
-  for (const b of await sparql(q)) {
-    const k = b.en.value.toLowerCase();
-    const fr = clean(b.fr.value);
-    if (/\ble film\b|\bfilm\b/i.test(fr)) continue;
-    if (!best.has(k) || fr.length < best.get(k).length) best.set(k, fr);
+  const all = [...names].slice(0, 300);
+  for (let i = 0; i < all.length; i += 60) { // au-delà, l'adresse est trop longue pour Wikidata
+    const q = `SELECT ?en ?fr WHERE { VALUES ?en { ${all.slice(i, i + 60).map(lit).join(' ')} }
+      ?item rdfs:label|skos:altLabel ?en . ?item wdt:P31 ?type .
+      VALUES ?type { wd:Q63952888 wd:Q21198342 wd:Q196600 wd:Q747381 wd:Q1107 wd:Q100269041 wd:Q8274 }
+      ?item rdfs:label ?fr FILTER(lang(?fr) = "fr") }`;
+    for (const b of await sparql(q)) {
+      const k = b.en.value.toLowerCase();
+      const fr = clean(b.fr.value);
+      if (/\ble film\b|\bfilm\b/i.test(fr)) continue;
+      if (!best.has(k) || fr.length < best.get(k).length) best.set(k, fr);
+    }
   }
   return best;
 }

@@ -120,8 +120,9 @@ async function openSession() {
   if (!m) throw new Error('bnf : page inattendue');
   session = { path: m[1], at: Date.now() };
 }
+// Le site tourne sur plusieurs serveurs : la session n'est retrouvée à coup sûr que sur la même connexion, d'où les essais
 async function searchBnf(title) {
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 6; i++) {
     if (!session || Date.now() - session.at > 10 * 60 * 1000) { await openSession(); await pause(300); }
     const res = await fetchImpl(BNF + session.path, {
       method: 'POST',
